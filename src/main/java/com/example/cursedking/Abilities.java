@@ -132,7 +132,7 @@ public final class Abilities {
         Box box = p.getBoundingBox().expand(9);
         for (LivingEntity t : w.getEntitiesByClass(LivingEntity.class, box, x -> x != p && x.isAlive())) {
             Vec3d to = t.getPos().add(0, t.getHeight() / 2, 0).subtract(eye);
-            if (to.length() <= 9 && to.normalize().dot(look) > 0.5) {
+            if (to.length() <= 9 && to.normalize().dotProduct(look) > 0.5) {
                 t.timeUntilRegen = 0;
                 t.damage(src, CLEAVE_BASE + t.getMaxHealth() * 0.5f);
             }
