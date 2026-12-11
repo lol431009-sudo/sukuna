@@ -36,6 +36,7 @@ public final class Abilities {
     static final class Domain {
         final ServerWorld w; final UUID owner; final BlockPos origin;
         List<BlockPos> shell;
+        int ageTicks = 0;
         Domain(ServerWorld w, UUID owner, BlockPos origin) { this.w = w; this.owner = owner; this.origin = origin; }
     }
 
@@ -290,8 +291,15 @@ public final class Abilities {
                 it.remove();
                 continue;
             }
-            // Drain from the moment the domain is activated, including its terrain setup.
+            // Duration counts from activation, including the terrain setup.
             CursedKingConfig.DomainSettings cfg = CursedKingConfig.get().domain;
+            d.ageTicks++;
+            if (d.ageTicks >= Math.max(1, cfg.durationTicks)) {
+                removeDomainShell(d);
+                it.remove();
+                msg(owner, "Malevolent Shrine duration expired.");
+                continue;
+            }
             float energy = ENERGY.getOrDefault(d.owner, 0f) - cfg.energyDrainPerTick;
             ENERGY.put(d.owner, Math.max(0f, energy));
             if (energy <= 0f) {
