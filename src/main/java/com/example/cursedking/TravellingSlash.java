@@ -57,7 +57,7 @@ final class TravellingSlash {
                 ? new Vec3d(-this.direction.z, 0, this.direction.x)
                 : new Vec3d(0, 1, 0);
         this.previousCenter = start;
-        this.range = range;
+        this.range = 100.0;
         this.length = Math.max(0.5, length);
         this.damage = damage;
         this.thickness = Math.max(0.1, thickness);
