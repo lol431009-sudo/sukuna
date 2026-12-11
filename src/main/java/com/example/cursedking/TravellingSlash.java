@@ -5,6 +5,8 @@ import net.minecraft.block.Blocks;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.particle.ParticleTypes;
+import net.minecraft.particle.DustParticleEffect;
+import org.joml.Vector3f;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -84,9 +86,13 @@ final class TravellingSlash {
                 continue;
             }
             double step = Math.min(slash.speed, slash.range - slash.travelled);
-            Vec3d next = slash.previousCenter.add(slash.direction.multiply(step));
-            slash.processFront(owner, next);
-            slash.previousCenter = next;
+            int substeps = Math.max(1, (int) Math.ceil(step / 0.35));
+            Vec3d from = slash.previousCenter;
+            for (int i = 1; i <= substeps; i++) {
+                Vec3d sample = from.add(slash.direction.multiply(step * i / substeps));
+                slash.processFront(owner, sample);
+            }
+            slash.previousCenter = from.add(slash.direction.multiply(step));
             slash.travelled += step;
         }
     }
@@ -96,8 +102,9 @@ final class TravellingSlash {
         for (int i = 0; i <= samples; i++) {
             double across = -length / 2.0 + length * i / samples;
             Vec3d point = center.add(slashAxis.multiply(across));
-            world.spawnParticles(ParticleTypes.SWEEP_ATTACK, point.x, point.y, point.z, 1, 0, 0, 0, 0);
-            world.spawnParticles(ParticleTypes.CRIT, point.x, point.y, point.z, 2, 0.04, 0.04, 0.04, 0.015);
+            world.spawnParticles(new DustParticleEffect(new Vector3f(0.12f, 0.82f, 1.0f), 1.35f),
+                    point.x, point.y, point.z, 2, 0.035, 0.035, 0.035, 0.01f);
+            world.spawnParticles(ParticleTypes.CRIT, point.x, point.y, point.z, 1, 0.03, 0.03, 0.03, 0.01);
             if (breakBlocks) cutAround(point);
         }
 
@@ -112,10 +119,11 @@ final class TravellingSlash {
             double forwardDistance = Math.abs(offset.dotProduct(direction));
             double slashDistance = Math.abs(offset.dotProduct(slashAxis));
             double planeDistance = Math.abs(offset.dotProduct(otherAxis));
-            double entityPad = Math.max(0.35, target.getWidth() * 0.5);
+            // Account for the mob's full body instead of checking only its center.
+            double entityPad = Math.max(0.45, Math.max(target.getWidth(), target.getHeight()) * 0.5);
             if (forwardDistance <= thickness / 2.0 + entityPad
                     && slashDistance <= length / 2.0 + entityPad
-                    && planeDistance <= thickness / 2.0 + target.getHeight() * 0.25) {
+                    && planeDistance <= thickness / 2.0 + entityPad) {
                 hitEntities.add(target.getUuid());
                 target.timeUntilRegen = 0;
                 target.damage(source, damage);
