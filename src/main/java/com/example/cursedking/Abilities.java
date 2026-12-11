@@ -197,15 +197,8 @@ public final class Abilities {
         if (rotated) dir = new Vec3d(-dir.z, 0, dir.x);
         Vec3d start = p.getEyePos().add(dir.multiply(2.5));
 
-        // A continuous forward lane of bright, transverse slash marks (not a radial burst).
-        for (double distance = 3; distance <= SLASH_RANGE; distance += 3.0) {
-            Vec3d at = start.add(dir.multiply(distance));
-            spawnSlashArc(w, at, dir, 4.2, 1.9);
-            if (((int) distance) % 12 == 3) {
-                w.spawnParticles(ParticleTypes.CRIT, at.x, at.y, at.z, 10, 1.8, 1.1, 1.8, 0.04);
-            }
-        }
-        damageLine(w, p, start, dir, SLASH_RANGE, SLASH_HALF_WIDTH, SLASH_DAMAGE);
+        // Spawn a travelling cut. Its narrow hitbox advances each server tick.
+        TravellingSlash.spawn(w, p, start, dir, SLASH_RANGE, SLASH_HALF_WIDTH, SLASH_DAMAGE, false);
     }
 
     /** Damage only. Never touches blocks. */
@@ -334,6 +327,20 @@ public final class Abilities {
         for (BlockPos pos : d.shell)
             if (d.w.getBlockState(pos).isOf(Blocks.BLACK_CONCRETE))
                 d.w.setBlockState(pos, Blocks.AIR.getDefaultState(), WipeJob.FLAGS);
+    }
+
+    static void tickServer(MinecraftServer server) {
+        tickContinuousCombos(server);
+        tickDomains(server);
+        TravellingSlash.tick(server);
+        Iterator<WipeJob> jobs = JOBS.iterator();
+        while (jobs.hasNext()) {
+            WipeJob job = jobs.next();
+            if (job.step(BUDGET)) {
+                jobs.remove();
+                if (job.onDone != null) job.onDone.run();
+            }
+        }
     }
 
     // ---------------- helpers ----------------
