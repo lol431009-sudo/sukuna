@@ -194,11 +194,10 @@ public final class Abilities {
     }
 
     static void slashBarrage(ServerPlayerEntity p, ServerWorld w, boolean vertical) {
-        Vec3d look = p.getRotationVec(1f);
-        Vec3d dir = new Vec3d(look.x, 0, look.z);
-        if (dir.lengthSquared() < 0.0001) dir = new Vec3d(0, 0, 1);
-        dir = dir.normalize();
-        Vec3d start = p.getPos().add(0, p.getHeight() * 0.5, 0);
+        // Follow the exact camera/crosshair direction, including pitch.
+        Vec3d dir = p.getRotationVec(1f).normalize();
+        // Start at eye height so the slash centre travels along the crosshair ray.
+        Vec3d start = p.getEyePos();
         CursedKingConfig.SlashSettings cfg = vertical
                 ? CursedKingConfig.get().vertical : CursedKingConfig.get().horizontal;
         CursedKingConfig.Settings settings = CursedKingConfig.get();
