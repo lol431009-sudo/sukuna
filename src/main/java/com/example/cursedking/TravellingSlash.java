@@ -46,7 +46,7 @@ final class TravellingSlash {
     private int age;
 
     private TravellingSlash(ServerWorld world, ServerPlayerEntity owner, Vec3d start, Vec3d direction,
-                            boolean vertical, double length, float damage, double thickness,
+                            boolean vertical, double length, float damage, double thickness, double range,
                             boolean breakBlocks, double cuttingWidth, double speed) {
         this.world = world;
         this.ownerId = owner.getUuid();
@@ -64,7 +64,7 @@ final class TravellingSlash {
         }
         this.otherAxis = this.direction.crossProduct(this.slashAxis).normalize();
         this.previousCenter = start;
-        this.range = 100.0;
+        this.range = Math.max(1.0, range);
         this.length = Math.max(0.5, length);
         this.damage = damage;
         this.thickness = Math.max(0.1, thickness);
@@ -74,10 +74,10 @@ final class TravellingSlash {
     }
 
     static void spawn(ServerWorld world, ServerPlayerEntity owner, Vec3d start, Vec3d direction,
-                      boolean vertical, double length, float damage, double thickness,
+                      boolean vertical, double length, float damage, double thickness, double range,
                       boolean breakBlocks, double cuttingWidth, double speed) {
         ACTIVE.add(new TravellingSlash(world, owner, start, direction, vertical, length, damage,
-                thickness, breakBlocks, cuttingWidth, speed));
+                thickness, range, breakBlocks, cuttingWidth, speed));
     }
 
     static void tick(MinecraftServer server) {
