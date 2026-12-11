@@ -116,9 +116,21 @@ public final class Abilities {
     static void slashBarrage(ServerPlayerEntity p, ServerWorld w) {
         Vec3d c = p.getPos();
         Random rnd = new Random();
-        for (int i = 0; i < 400; i++) {
-            double a = rnd.nextDouble() * Math.PI * 2, d = 3 + rnd.nextDouble() * 60;
-            w.spawnParticles(ParticleTypes.SWEEP_ATTACK, c.x + Math.cos(a) * d, c.y + rnd.nextDouble() * 20 - 5, c.z + Math.sin(a) * d, 1, 0, 0, 0, 0);
+
+        // Large, clearly visible white slash arcs scattered through the attack zone.
+        for (int i = 0; i < 22; i++) {
+            double a = rnd.nextDouble() * Math.PI * 2;
+            double d = 5 + rnd.nextDouble() * 34;
+            Vec3d dir = new Vec3d(Math.cos(a), 0, Math.sin(a));
+            Vec3d at = c.add(dir.multiply(d)).add(0, rnd.nextDouble() * 12 - 3, 0);
+            spawnSlashArc(w, at, dir, 5.0, 3.0);
+        }
+        // Extra sparks make the slashes stand out at a distance.
+        for (int i = 0; i < 260; i++) {
+            double a = rnd.nextDouble() * Math.PI * 2, d = 3 + rnd.nextDouble() * 45;
+            w.spawnParticles(ParticleTypes.CRIT,
+                    c.x + Math.cos(a) * d, c.y + rnd.nextDouble() * 18 - 3,
+                    c.z + Math.sin(a) * d, 1, 0.12, 0.12, 0.12, 0.02);
         }
         damageSphere(w, p, c, SLASH_RADIUS, SLASH_DAMAGE);
         BlockPos b = p.getBlockPos();
@@ -137,9 +149,13 @@ public final class Abilities {
                 t.damage(src, CLEAVE_BASE + t.getMaxHealth() * 0.5f);
             }
         }
-        Vec3d f = eye.add(look.multiply(2.5));
-        w.spawnParticles(ParticleTypes.SWEEP_ATTACK, f.x, f.y, f.z, 4, 1.2, 0.6, 1.2, 0);
-        w.spawnParticles(ParticleTypes.CRIT, f.x, f.y, f.z, 25, 1.2, 0.6, 1.2, 0.2);
+        Vec3d f = eye.add(look.multiply(4.0));
+        // Three broad arcs give Cleave a visible, anime-style slash instead of a tiny puff.
+        spawnSlashArc(w, f, look, 4.8, 2.4);
+        spawnSlashArc(w, f.add(0, 0.8, 0), look, 3.8, 1.8);
+        spawnSlashArc(w, f.add(0, -0.8, 0), look, 3.8, 1.8);
+        w.spawnParticles(ParticleTypes.CRIT, f.x, f.y, f.z, 55, 1.8, 1.2, 1.8, 0.12);
+        w.spawnParticles(ParticleTypes.DAMAGE_INDICATOR, f.x, f.y, f.z, 18, 1.4, 1.0, 1.4, 0.1);
     }
 
     static void flameArrow(ServerPlayerEntity p, ServerWorld w) {
@@ -148,8 +164,11 @@ public final class Abilities {
         Vec3d dir = end.subtract(start);
         double len = dir.length();
         dir = dir.normalize();
-        for (double t = 0; t < len; t += 0.6)
-            w.spawnParticles(ParticleTypes.FLAME, start.x + dir.x * t, start.y + dir.y * t, start.z + dir.z * t, 2, 0.05, 0.05, 0.05, 0.01);
+        for (double t = 0; t < len; t += 0.45) {
+            double x = start.x + dir.x * t, y = start.y + dir.y * t, z = start.z + dir.z * t;
+            w.spawnParticles(ParticleTypes.FLAME, x, y, z, 3, 0.12, 0.12, 0.12, 0.015);
+            w.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, x, y, z, 1, 0.04, 0.04, 0.04, 0.005);
+        }
         w.createExplosion(null, end.x, end.y, end.z, 0f, World.ExplosionSourceType.NONE); // sound/particles only
         w.spawnParticles(ParticleTypes.EXPLOSION_EMITTER, end.x, end.y, end.z, 8, 10, 10, 10, 0);
         w.spawnParticles(ParticleTypes.LAVA, end.x, end.y, end.z, 200, 12, 12, 12, 0);
@@ -201,13 +220,19 @@ public final class Abilities {
                         x -> x.isAlive() && !x.getUuid().equals(d.owner) && x.squaredDistanceTo(c) <= R * R)) {
                     t.timeUntilRegen = 0;
                     t.damage(src, DOMAIN_DAMAGE);
-                    d.w.spawnParticles(ParticleTypes.SWEEP_ATTACK, t.getX(), t.getY() + t.getHeight() / 2, t.getZ(), 6, 0.6, 0.6, 0.6, 0);
-                    d.w.spawnParticles(ParticleTypes.CRIT, t.getX(), t.getY() + t.getHeight() / 2, t.getZ(), 20, 0.6, 0.6, 0.6, 0.3);
+                    Vec3d target = new Vec3d(t.getX(), t.getY() + t.getHeight() / 2, t.getZ());
+                    spawnSlashArc(d.w, target, target.subtract(c), 2.8, 1.7);
+                    d.w.spawnParticles(ParticleTypes.CRIT, t.getX(), t.getY() + t.getHeight() / 2, t.getZ(), 28, 0.8, 0.8, 0.8, 0.15);
+                    d.w.spawnParticles(ParticleTypes.DAMAGE_INDICATOR, t.getX(), t.getY() + t.getHeight() / 2, t.getZ(), 8, 0.5, 0.5, 0.5, 0.08);
                 }
                 Random rnd = new Random();
-                for (int i = 0; i < 60; i++) {
-                    double a = rnd.nextDouble() * Math.PI * 2, dd = rnd.nextDouble() * R * 0.9;
-                    d.w.spawnParticles(ParticleTypes.SWEEP_ATTACK, c.x + Math.cos(a) * dd, c.y + rnd.nextDouble() * 15, c.z + Math.sin(a) * dd, 1, 0, 0, 0, 0);
+                // Slashes keep flashing around the inside of Malevolent Shrine.
+                for (int i = 0; i < 14; i++) {
+                    double a = rnd.nextDouble() * Math.PI * 2;
+                    double dd = 4 + rnd.nextDouble() * (R * 0.72);
+                    Vec3d dir = new Vec3d(-Math.sin(a), 0, Math.cos(a));
+                    Vec3d at = c.add(Math.cos(a) * dd, rnd.nextDouble() * 13, Math.sin(a) * dd);
+                    spawnSlashArc(d.w, at, dir, 3.4, 2.0);
                 }
             }
             if (d.ticks <= 0) {
@@ -219,6 +244,21 @@ public final class Abilities {
     }
 
     // ---------------- helpers ----------------
+
+    /** Draws a broad curved sword-sweep arc from individual vanilla particles. */
+    static void spawnSlashArc(ServerWorld w, Vec3d center, Vec3d forward, double halfWidth, double height) {
+        Vec3d flat = new Vec3d(forward.x, 0, forward.z);
+        if (flat.lengthSquared() < 0.0001) flat = new Vec3d(0, 0, 1);
+        else flat = flat.normalize();
+        Vec3d right = new Vec3d(-flat.z, 0, flat.x);
+        for (int i = 0; i <= 16; i++) {
+            double t = -1.0 + i / 8.0;
+            Vec3d pos = center.add(right.multiply(t * halfWidth)).add(0, height * (1.0 - t * t), 0);
+            w.spawnParticles(ParticleTypes.SWEEP_ATTACK, pos.x, pos.y, pos.z, 1, 0, 0, 0, 0);
+            if (i % 2 == 0)
+                w.spawnParticles(ParticleTypes.CRIT, pos.x, pos.y, pos.z, 2, 0.08, 0.08, 0.08, 0.015);
+        }
+    }
 
     static void damageSphere(ServerWorld w, ServerPlayerEntity p, Vec3d c, double r, float dmg) {
         Box box = new Box(c.x - r, c.y - r, c.z - r, c.x + r, c.y + r, c.z + r);
