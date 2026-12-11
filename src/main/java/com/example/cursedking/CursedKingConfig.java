@@ -57,6 +57,7 @@ final class CursedKingConfig {
     }
 
     static final class DomainSettings {
+        public int durationTicks = 1200;
         public float cost = 600.0f;
         public int cooldownTicks = 1200;
         public int flattenRadius = 200;
