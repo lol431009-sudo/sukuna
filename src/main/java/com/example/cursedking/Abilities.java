@@ -85,14 +85,21 @@ public final class Abilities {
         if (!isKing(p) || id < 0 || id > 7) return;
         ServerWorld w = (ServerWorld) p.getWorld();
         long now = w.getTime();
-        long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[4]);
+        long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[5]);
         CursedKingConfig.Settings cfg = CursedKingConfig.get();
 
         // Holding R+G starts a sustained combined barrage; releasing either key stops it.
         if (id == 6) {
-            if (ACTIVE_COMBOS.add(p.getUuid())) {
+            if (!ACTIVE_COMBOS.contains(p.getUuid())) {
+                if (now < ready[4]) { msg(p, "Combo cooldown: " + ((ready[4] - now) / 20 + 1) + "s"); return; }
+                float energy = ENERGY.getOrDefault(p.getUuid(), cfg.energy.maximum);
+                if (energy < cfg.combo.activationCost) { msg(p, "Not enough cursed energy"); return; }
+                ENERGY.put(p.getUuid(), energy - cfg.combo.activationCost);
+                ready[4] = now + cfg.combo.cooldownTicks;
+                ACTIVE_COMBOS.add(p.getUuid());
                 COMBO_TICKS.put(p.getUuid(), 0);
-                msg(p, "Dismantle + Cleave barrage engaged. Energy drain: " + cfg.combo.energyDrainPerTick + "/tick.");
+                msg(p, "Dismantle + Cleave barrage engaged. Activation: " + cfg.combo.activationCost
+                        + " | drain: " + cfg.combo.energyDrainPerTick + "/tick.");
             }
             return;
         }
