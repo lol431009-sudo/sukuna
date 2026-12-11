@@ -52,12 +52,17 @@ final class TravellingSlash {
         this.ownerId = owner.getUuid();
         this.direction = direction.normalize();
         this.vertical = vertical;
-        this.slashAxis = vertical
-                ? new Vec3d(0, 1, 0)
-                : new Vec3d(-this.direction.z, 0, this.direction.x);
-        this.otherAxis = vertical
-                ? new Vec3d(-this.direction.z, 0, this.direction.x)
-                : new Vec3d(0, 1, 0);
+        // Build a slash plane perpendicular to the exact look direction.
+        Vec3d right = this.direction.crossProduct(new Vec3d(0, 1, 0));
+        if (right.lengthSquared() < 0.0001) right = new Vec3d(1, 0, 0);
+        else right = right.normalize();
+        if (vertical) {
+            Vec3d up = new Vec3d(0, 1, 0);
+            this.slashAxis = up.subtract(this.direction.multiply(up.dotProduct(this.direction))).normalize();
+        } else {
+            this.slashAxis = right;
+        }
+        this.otherAxis = this.direction.crossProduct(this.slashAxis).normalize();
         this.previousCenter = start;
         this.range = 100.0;
         this.length = Math.max(0.5, length);
