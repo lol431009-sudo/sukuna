@@ -201,7 +201,7 @@ public final class Abilities {
         CursedKingConfig.Settings settings = CursedKingConfig.get();
 
         TravellingSlash.spawn(w, p, start, dir, vertical, cfg.length, cfg.damage,
-                cfg.thickness, settings.cuttingEnabled, settings.cuttingWidth, settings.travelSpeed);
+                cfg.thickness, cfg.range, settings.cuttingEnabled, settings.cuttingWidth, settings.travelSpeed);
     }
 
     /** Damage only. Never touches blocks. */
@@ -239,8 +239,8 @@ public final class Abilities {
             w.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, x, y, z, 1, 0.04, 0.04, 0.04, 0.005);
         }
         w.createExplosion(null, end.x, end.y, end.z, 0f, World.ExplosionSourceType.NONE); // sound/particles only
-        w.spawnParticles(ParticleTypes.EXPLOSION_EMITTER, end.x, end.y, end.z, 8, 10, 10, 10, 0);
-        w.spawnParticles(ParticleTypes.LAVA, end.x, end.y, end.z, 200, 12, 12, 12, 0);
+        w.spawnParticles(ParticleTypes.EXPLOSION_EMITTER, end.x, end.y, end.z, 8, cfg.visualSpread, cfg.visualSpread, cfg.visualSpread, 0);
+        w.spawnParticles(ParticleTypes.LAVA, end.x, end.y, end.z, 200, cfg.visualSpread, cfg.visualSpread, cfg.visualSpread, 0);
         damageSphere(w, p, end, cfg.damageRadius, cfg.damage);
         BlockPos b = BlockPos.ofFloored(end);
         // wipes EVERYTHING in range, including black domain blocks
@@ -251,7 +251,7 @@ public final class Abilities {
         BlockPos o = p.getBlockPos();
         Domain d = new Domain(w, p.getUuid(), o);
         DOMAINS.add(d);
-        msg(p, "Domain Expansion: flattening 200 blocks...");
+        msg(p, "Domain Expansion: flattening " + CursedKingConfig.get().domain.flattenRadius + " blocks...");
         // 1) flatten everything at/above your feet in a 200 radius cylinder, 2) then raise the dome
         JOBS.add(new WipeJob(w, o.getX(), o.getY(), o.getZ(), CursedKingConfig.get().domain.flattenRadius, true, o.getY(), () -> { if (DOMAINS.contains(d)) buildShell(d); }));
     }
