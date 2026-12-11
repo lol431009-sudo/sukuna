@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "cursedking",
+  "version": "${version}",
+  "name": "Cursed King",
+  "description": "Become the Cursed King: an original, overpowered playable character with world-wiping abilities.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.example.cursedking.CursedKingMod"],
+    "client": ["com.example.cursedking.CursedKingClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
