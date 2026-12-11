@@ -23,7 +23,8 @@ import java.util.*;
 
 public final class Abilities {
     public static final String TAG = "cursed_king";
-    // Ability ids: 0 slash barrage, 1 cleave, 2 flame arrow, 3 domain expansion.\n    static final int BUDGET = 100_000; // block lookups per tick (lower = less lag, slower wipe)
+    // Ability ids: 0 slash barrage, 1 cleave, 2 flame arrow, 3 domain expansion.
+    static final int BUDGET = 100_000; // block lookups per tick (lower = less lag, slower wipe)
 
     static final Map<UUID, Float> ENERGY = new HashMap<>();
     static final Map<UUID, long[]> READY = new HashMap<>();
@@ -76,7 +77,7 @@ public final class Abilities {
         }
         if (serverTick % 10 == 0) {
             int e = (int) ENERGY.getOrDefault(p.getUuid(), CursedKingConfig.get().energy.maximum).floatValue();
-            msg(p, "Cursed Energy " + e + " / " + (int) MAX_ENERGY);
+            msg(p, "Cursed Energy " + e + " / " + (int) CursedKingConfig.get().energy.maximum);
         }
     }
 
@@ -84,7 +85,8 @@ public final class Abilities {
         if (!isKing(p) || id < 0 || id > 7) return;
         ServerWorld w = (ServerWorld) p.getWorld();
         long now = w.getTime();
-        long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[4]);\n        CursedKingConfig.Settings cfg = CursedKingConfig.get();
+        long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[4]);
+        CursedKingConfig.Settings cfg = CursedKingConfig.get();
 
         // Holding R+G starts a sustained combined barrage; releasing either key stops it.
         if (id == 6) {
@@ -112,12 +114,12 @@ public final class Abilities {
         // Shift+G: fire the straight-line Dismantle wave and Cleave together.
         if (id == 5) {
             if (now < ready[0] || now < ready[1]) { msg(p, "One of the attacks is still on cooldown"); return; }
-            float e = ENERGY.getOrDefault(p.getUuid(), MAX_ENERGY);
+            float e = ENERGY.getOrDefault(p.getUuid(), cfg.energy.maximum);
             int combinedCost = (int) (cfg.horizontal.cost + cfg.cleave.cost);
             if (e < combinedCost) { msg(p, "Not enough cursed energy"); return; }
             ENERGY.put(p.getUuid(), e - combinedCost);
-            ready[0] = now + COOLDOWN[0];
-            ready[1] = now + COOLDOWN[1];
+            ready[0] = now + cfg.horizontal.cooldownTicks;
+            ready[1] = now + cfg.cleave.cooldownTicks;
             slashBarrage(p, w, false);
             cleave(p, w);
             return;
@@ -127,11 +129,25 @@ public final class Abilities {
         boolean verticalSlash = id == 4;
         int ability = verticalSlash ? 0 : id;
         if (now < ready[ability]) { msg(p, "Cooldown: " + ((ready[ability] - now) / 20 + 1) + "s"); return; }
-        float e = ENERGY.getOrDefault(p.getUuid(), MAX_ENERGY);
-        if (e < COST[ability]) { msg(p, "Not enough cursed energy"); return; }
+        float e = ENERGY.getOrDefault(p.getUuid(), cfg.energy.maximum);
+        float cost = switch (ability) {
+            case 0 -> (verticalSlash ? cfg.vertical.cost : cfg.horizontal.cost);
+            case 1 -> cfg.cleave.cost;
+            case 2 -> cfg.flame.cost;
+            case 3 -> cfg.domain.cost;
+            default -> 0f;
+        };
+        int cooldown = switch (ability) {
+            case 0 -> (verticalSlash ? cfg.vertical.cooldownTicks : cfg.horizontal.cooldownTicks);
+            case 1 -> cfg.cleave.cooldownTicks;
+            case 2 -> cfg.flame.cooldownTicks;
+            case 3 -> cfg.domain.cooldownTicks;
+            default -> 0;
+        };
+        if (e < cost) { msg(p, "Not enough cursed energy"); return; }
         if (ability == 3 && DOMAINS.stream().anyMatch(d -> d.owner.equals(p.getUuid()))) { msg(p, "Domain already active"); return; }
-        ENERGY.put(p.getUuid(), e - COST[ability]);
-        ready[ability] = now + COOLDOWN[ability];
+        ENERGY.put(p.getUuid(), e - cost);
+        ready[ability] = now + cooldown;
         switch (ability) {
             case 0 -> slashBarrage(p, w, verticalSlash);
             case 1 -> cleave(p, w);
@@ -153,7 +169,8 @@ public final class Abilities {
                 COMBO_TICKS.remove(id);
                 continue;
             }
-            CursedKingConfig.Settings cfg = CursedKingConfig.get();\n            float energy = ENERGY.getOrDefault(id, cfg.energy.maximum) - cfg.combo.energyDrainPerTick;
+            CursedKingConfig.Settings cfg = CursedKingConfig.get();
+            float energy = ENERGY.getOrDefault(id, cfg.energy.maximum) - cfg.combo.energyDrainPerTick;
             ENERGY.put(id, Math.max(0f, energy));
             if (energy <= 0f) {
                 it.remove();
@@ -190,26 +207,28 @@ public final class Abilities {
     /** Damage only. Never touches blocks. */
     static void cleave(ServerPlayerEntity p, ServerWorld w) {
         Vec3d eye = p.getEyePos(), look = p.getRotationVec(1f);
+        CursedKingConfig.CleaveSettings cfg = CursedKingConfig.get().cleave;
         DamageSource src = w.getDamageSources().playerAttack(p);
-        Box box = p.getBoundingBox().expand(9);
+        Box box = p.getBoundingBox().expand(cfg.range);
         for (LivingEntity t : w.getEntitiesByClass(LivingEntity.class, box, x -> x != p && x.isAlive())) {
             Vec3d to = t.getPos().add(0, t.getHeight() / 2, 0).subtract(eye);
-            if (to.length() <= 9 && to.normalize().dotProduct(look) > 0.5) {
+            if (to.length() <= cfg.range && to.normalize().dotProduct(look) > cfg.aimDot) {
                 t.timeUntilRegen = 0;
-                t.damage(src, CLEAVE_BASE + t.getMaxHealth() * 0.5f);
+                t.damage(src, cfg.baseDamage + t.getMaxHealth() * cfg.maxHealthMultiplier);
             }
         }
         Vec3d f = eye.add(look.multiply(4.0));
         // Three broad arcs give Cleave a visible, anime-style slash instead of a tiny puff.
-        spawnSlashArc(w, f, look, 4.8, 2.4);
-        spawnSlashArc(w, f.add(0, 0.8, 0), look, 3.8, 1.8);
-        spawnSlashArc(w, f.add(0, -0.8, 0), look, 3.8, 1.8);
+        spawnSlashArc(w, f, look, cfg.visualWidth, cfg.visualHeight);
+        spawnSlashArc(w, f.add(0, 0.8, 0), look, cfg.visualWidth * 0.79, cfg.visualHeight * 0.75);
+        spawnSlashArc(w, f.add(0, -0.8, 0), look, cfg.visualWidth * 0.79, cfg.visualHeight * 0.75);
         w.spawnParticles(ParticleTypes.CRIT, f.x, f.y, f.z, 55, 1.8, 1.2, 1.8, 0.12);
         w.spawnParticles(ParticleTypes.DAMAGE_INDICATOR, f.x, f.y, f.z, 18, 1.4, 1.0, 1.4, 0.1);
     }
 
     static void flameArrow(ServerPlayerEntity p, ServerWorld w) {
-        CursedKingConfig.FlameSettings cfg = CursedKingConfig.get().flame;\n        HitResult hit = p.raycast((float) cfg.aimRange, 1f, false);
+        CursedKingConfig.FlameSettings cfg = CursedKingConfig.get().flame;
+        HitResult hit = p.raycast((float) cfg.aimRange, 1f, false);
         Vec3d start = p.getEyePos(), end = hit.getPos();
         Vec3d dir = end.subtract(start);
         double len = dir.length();
@@ -265,7 +284,8 @@ public final class Abilities {
                 continue;
             }
             // Drain from the moment the domain is activated, including its terrain setup.
-            CursedKingConfig.DomainSettings cfg = CursedKingConfig.get().domain;\n            float energy = ENERGY.getOrDefault(d.owner, 0f) - cfg.energyDrainPerTick;
+            CursedKingConfig.DomainSettings cfg = CursedKingConfig.get().domain;
+            float energy = ENERGY.getOrDefault(d.owner, 0f) - cfg.energyDrainPerTick;
             ENERGY.put(d.owner, Math.max(0f, energy));
             if (energy <= 0f) {
                 removeDomainShell(d);
