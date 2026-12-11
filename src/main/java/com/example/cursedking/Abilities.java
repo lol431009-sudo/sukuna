@@ -7,6 +7,8 @@ import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.particle.ParticleTypes;
+import net.minecraft.particle.DustParticleEffect;
+import org.joml.Vector3f;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -182,8 +184,11 @@ public final class Abilities {
             COMBO_TICKS.put(id, ticks);
             if (ticks % COMBO_PULSE_INTERVAL == 0) {
                 ServerWorld world = (ServerWorld) p.getWorld();
-                slashBarrage(p, world, false);
-                cleave(p, world);
+                // Cycle through horizontal Dismantle, vertical Dismantle, and Cleave.
+                int attack = (ticks / COMBO_PULSE_INTERVAL - 1) % 3;
+                if (attack == 0) slashBarrage(p, world, false);
+                else if (attack == 1) slashBarrage(p, world, true);
+                else cleave(p, world);
             }
         }
     }
@@ -193,7 +198,7 @@ public final class Abilities {
         Vec3d dir = new Vec3d(look.x, 0, look.z);
         if (dir.lengthSquared() < 0.0001) dir = new Vec3d(0, 0, 1);
         dir = dir.normalize();
-        Vec3d start = p.getEyePos().add(dir.multiply(2.5));
+        Vec3d start = p.getPos().add(0, p.getHeight() * 0.5, 0);
         CursedKingConfig.SlashSettings cfg = vertical
                 ? CursedKingConfig.get().vertical : CursedKingConfig.get().horizontal;
         CursedKingConfig.Settings settings = CursedKingConfig.get();
@@ -355,9 +360,10 @@ public final class Abilities {
         for (int i = 0; i <= 16; i++) {
             double t = -1.0 + i / 8.0;
             Vec3d pos = center.add(right.multiply(t * halfWidth)).add(0, height * (1.0 - t * t), 0);
-            w.spawnParticles(ParticleTypes.SWEEP_ATTACK, pos.x, pos.y, pos.z, 1, 0, 0, 0, 0);
+            w.spawnParticles(new DustParticleEffect(new Vector3f(1.0f, 0.08f, 0.12f), 1.5f),
+                    pos.x, pos.y, pos.z, 2, 0.035, 0.035, 0.035, 0.01f);
             if (i % 2 == 0)
-                w.spawnParticles(ParticleTypes.CRIT, pos.x, pos.y, pos.z, 2, 0.08, 0.08, 0.08, 0.015);
+                w.spawnParticles(ParticleTypes.CRIT, pos.x, pos.y, pos.z, 1, 0.05, 0.05, 0.05, 0.01);
         }
     }
 
