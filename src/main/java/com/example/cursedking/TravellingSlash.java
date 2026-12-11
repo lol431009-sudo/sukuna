@@ -19,40 +19,58 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-/** A server-authoritative slash front that advances through the world over several ticks. */
+/** A travelling slash with a configurable horizontal or vertical cutting plane. */
 final class TravellingSlash {
     private static final List<TravellingSlash> ACTIVE = new ArrayList<>();
-    private static final double SPEED_PER_TICK = 2.4; // medium travel speed
     private static final double SAMPLE_STEP = 0.45;
-    private static final int MAX_AGE = 50;
+    private static final int MAX_AGE = 100;
 
     private final ServerWorld world;
     private final UUID ownerId;
     private final Vec3d direction;
+    private final Vec3d slashAxis;
+    private final Vec3d otherAxis;
+    private final boolean vertical;
     private final double range;
-    private final double width;
+    private final double length;
+    private final double thickness;
+    private final double cuttingWidth;
+    private final double speed;
     private final float damage;
     private final boolean breakBlocks;
     private final Set<UUID> hitEntities = new HashSet<>();
-    private Vec3d previous;
+    private Vec3d previousCenter;
     private double travelled;
     private int age;
 
     private TravellingSlash(ServerWorld world, ServerPlayerEntity owner, Vec3d start, Vec3d direction,
-                            double range, double width, float damage, boolean breakBlocks) {
+                            boolean vertical, double length, float damage, double thickness,
+                            boolean breakBlocks, double cuttingWidth, double speed) {
         this.world = world;
         this.ownerId = owner.getUuid();
-        this.previous = start;
         this.direction = direction.normalize();
+        this.vertical = vertical;
+        this.slashAxis = vertical
+                ? new Vec3d(0, 1, 0)
+                : new Vec3d(-this.direction.z, 0, this.direction.x);
+        this.otherAxis = vertical
+                ? new Vec3d(-this.direction.z, 0, this.direction.x)
+                : new Vec3d(0, 1, 0);
+        this.previousCenter = start;
         this.range = range;
-        this.width = width;
+        this.length = Math.max(0.5, length);
         this.damage = damage;
+        this.thickness = Math.max(0.1, thickness);
         this.breakBlocks = breakBlocks;
+        this.cuttingWidth = Math.max(0, cuttingWidth);
+        this.speed = Math.max(0.1, speed);
     }
 
     static void spawn(ServerWorld world, ServerPlayerEntity owner, Vec3d start, Vec3d direction,
-                      double range, double width, float damage, boolean breakBlocks) {
-        ACTIVE.add(new TravellingSlash(world, owner, start, direction, range, width, damage, breakBlocks));
+                      boolean vertical, double length, float damage, double thickness,
+                      boolean breakBlocks, double cuttingWidth, double speed) {
+        ACTIVE.add(new TravellingSlash(world, owner, start, direction, vertical, length, damage,
+                thickness, breakBlocks, cuttingWidth, speed));
     }
 
     static void tick(MinecraftServer server) {
@@ -65,51 +83,64 @@ final class TravellingSlash {
                 it.remove();
                 continue;
             }
-            double step = Math.min(SPEED_PER_TICK, slash.range - slash.travelled);
-            Vec3d next = slash.previous.add(slash.direction.multiply(step));
-            slash.processSegment(owner, slash.previous, next);
-            slash.previous = next;
+            double step = Math.min(slash.speed, slash.range - slash.travelled);
+            Vec3d next = slash.previousCenter.add(slash.direction.multiply(step));
+            slash.processFront(owner, next);
+            slash.previousCenter = next;
             slash.travelled += step;
         }
     }
 
-    private void processSegment(ServerPlayerEntity owner, Vec3d from, Vec3d to) {
-        Vec3d delta = to.subtract(from);
-        double length = delta.length();
+    private void processFront(ServerPlayerEntity owner, Vec3d center) {
         int samples = Math.max(1, (int) Math.ceil(length / SAMPLE_STEP));
         for (int i = 0; i <= samples; i++) {
-            Vec3d point = from.add(delta.multiply(i / (double) samples));
+            double across = -length / 2.0 + length * i / samples;
+            Vec3d point = center.add(slashAxis.multiply(across));
             world.spawnParticles(ParticleTypes.SWEEP_ATTACK, point.x, point.y, point.z, 1, 0, 0, 0, 0);
             world.spawnParticles(ParticleTypes.CRIT, point.x, point.y, point.z, 2, 0.04, 0.04, 0.04, 0.015);
-            if (breakBlocks) cutBlock(point);
+            if (breakBlocks) cutAround(point);
         }
 
-        double pad = width + 1.0;
-        Box area = new Box(Math.min(from.x, to.x) - pad, Math.min(from.y, to.y) - pad,
-                Math.min(from.z, to.z) - pad, Math.max(from.x, to.x) + pad,
-                Math.max(from.y, to.y) + pad, Math.max(from.z, to.z) + pad);
+        double pad = length / 2.0 + 2.0;
+        Box area = new Box(center.x - pad, center.y - pad, center.z - pad,
+                center.x + pad, center.y + pad, center.z + pad);
         DamageSource source = world.getDamageSources().playerAttack(owner);
         for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, area,
                 e -> e != owner && e.isAlive() && !hitEntities.contains(e.getUuid()))) {
-            Vec3d center = target.getPos().add(0, target.getHeight() * 0.5, 0);
-            Vec3d fromToTarget = center.subtract(from);
-            double along = Math.max(0, Math.min(length, fromToTarget.dotProduct(direction)));
-            Vec3d closest = from.add(direction.multiply(along));
-            if (center.squaredDistanceTo(closest) <= width * width) {
+            Vec3d targetCenter = target.getPos().add(0, target.getHeight() * 0.5, 0);
+            Vec3d offset = targetCenter.subtract(center);
+            double forwardDistance = Math.abs(offset.dotProduct(direction));
+            double slashDistance = Math.abs(offset.dotProduct(slashAxis));
+            double planeDistance = Math.abs(offset.dotProduct(otherAxis));
+            double entityPad = Math.max(0.35, target.getWidth() * 0.5);
+            if (forwardDistance <= thickness / 2.0 + entityPad
+                    && slashDistance <= length / 2.0 + entityPad
+                    && planeDistance <= thickness / 2.0 + target.getHeight() * 0.25) {
                 hitEntities.add(target.getUuid());
                 target.timeUntilRegen = 0;
                 target.damage(source, damage);
-                world.spawnParticles(ParticleTypes.DAMAGE_INDICATOR, center.x, center.y, center.z,
-                        8, 0.25, 0.35, 0.25, 0.08);
+                world.spawnParticles(ParticleTypes.DAMAGE_INDICATOR, targetCenter.x, targetCenter.y,
+                        targetCenter.z, 8, 0.25, 0.35, 0.25, 0.08);
             }
         }
     }
 
-    /** Breaks only a small, one-block-wide corridor at the moving front. */
-    private void cutBlock(Vec3d point) {
-        BlockPos pos = BlockPos.ofFloored(point);
-        BlockState state = world.getBlockState(pos);
-        if (state.isAir() || state.isOf(Blocks.BEDROCK) || state.getHardness(world, pos) < 0) return;
-        world.breakBlock(pos, false);
+    /** Breaks a configurable small volume around each point along the moving slash line. */
+    private void cutAround(Vec3d point) {
+        int radius = (int) Math.ceil(cuttingWidth);
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -radius; dy <= radius; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    BlockPos pos = BlockPos.ofFloored(point.x + dx, point.y + dy, point.z + dz);
+                    BlockState state = world.getBlockState(pos);
+                    if (state.isAir() || state.isOf(Blocks.BEDROCK)
+                            || state.getHardness(world, pos) < 0) continue;
+                    Vec3d blockCenter = Vec3d.ofCenter(pos);
+                    if (blockCenter.squaredDistanceTo(point) > (cuttingWidth + 0.85) * (cuttingWidth + 0.85))
+                        continue;
+                    world.breakBlock(pos, false);
+                }
+            }
+        }
     }
 }
