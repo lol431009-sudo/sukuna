@@ -72,6 +72,8 @@ final class CursedKingConfig {
     }
 
     static final class ComboSettings {
+        public float activationCost = 0.0f;
+        public int cooldownTicks = 0;
         public float energyDrainPerTick = 18.0f;
         public int pulseIntervalTicks = 4;
     }
