@@ -198,7 +198,7 @@ public final class Abilities {
         Vec3d start = p.getEyePos().add(dir.multiply(2.5));
 
         // Spawn a travelling cut. Its narrow hitbox advances each server tick.
-        TravellingSlash.spawn(w, p, start, dir, SLASH_RANGE, SLASH_HALF_WIDTH, SLASH_DAMAGE, false);
+        TravellingSlash.spawn(w, p, start, dir, SLASH_RANGE, SLASH_HALF_WIDTH, SLASH_DAMAGE, true);
     }
 
     /** Damage only. Never touches blocks. */
