@@ -13,7 +13,7 @@ public class CursedKingMod implements ModInitializer {
     public record AbilityPayload(int ability) implements CustomPayload {
         public static final Id<AbilityPayload> ID = new Id<>(Identifier.of("cursedking", "ability"));
         public static final PacketCodec<PacketByteBuf, AbilityPayload> CODEC =
-                PacketCodec.of((buf, value) -> buf.writeVarInt(value.ability), buf -> new AbilityPayload(buf.readVarInt()));
+                PacketCodec.of((value, buf) -> buf.writeVarInt(value.ability()), buf -> new AbilityPayload(buf.readVarInt()));
         @Override public Id<? extends CustomPayload> getId() { return ID; }
     }
 
