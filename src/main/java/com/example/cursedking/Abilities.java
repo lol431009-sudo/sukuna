@@ -21,21 +21,21 @@ import java.util.*;
 
 public final class Abilities {
     public static final String TAG = "cursed_king";
-    public static final float MAX_ENERGY = 1000f;
+    public static final float MAX_ENERGY = 10000f;
 
     // ability ids: 0 slash barrage, 1 cleave, 2 flame arrow, 3 domain expansion
     static final int[] COST = {150, 50, 250, 600};
-    static final int[] COOLDOWN = {100, 10, 60, 1200}; // ticks
+    static final int[] COOLDOWN = {50, 10, 60, 120}; // ticks
 
     // ---- tweakable numbers ----
-    static final int SLASH_RADIUS = 100;
+    static final int SLASH_RADIUS = 20;
     static final float SLASH_DAMAGE = 300f;
-    static final int FLAME_RADIUS = 30;
+    static final int FLAME_RADIUS = 50;
     static final float FLAME_DAMAGE = 400f;
     static final float CLEAVE_BASE = 60f;      // + 50% of target max health
-    static final int DOMAIN_FLATTEN_RADIUS = 200;
-    static final int DOMAIN_DOME_RADIUS = 40;
-    static final int DOMAIN_TICKS = 200;       // 10 seconds of slashing
+    static final int DOMAIN_FLATTEN_RADIUS = 50;
+    static final int DOMAIN_DOME_RADIUS = 50;
+    static final int DOMAIN_TICKS = 1200;       // 1min of slashing
     static final float DOMAIN_DAMAGE = 500f;   // every 5 ticks
     static final int BUDGET = 100_000;         // block lookups per tick (lower = less lag, slower wipe)
 
