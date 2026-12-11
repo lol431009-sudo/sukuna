@@ -51,6 +51,7 @@ public class CursedKingMod implements ModInitializer {
                 if (job.onDone != null) job.onDone.run();
             }
             Abilities.tickDomains(server);
+            Abilities.tickContinuousCombos(server);
             for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList())
                 if (Abilities.isKing(p)) Abilities.tickKing(p, server.getTicks());
         });
