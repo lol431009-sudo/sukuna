@@ -20,11 +20,28 @@ public class CursedKingClient implements ClientModInitializer {
             keys[i] = KeyBindingHelper.registerKeyBinding(
                     new KeyBinding("key.cursedking." + names[i], InputUtil.Type.KEYSYM, codes[i], CATEGORY));
 
+        final boolean[] comboWasDown = {false};
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (client.player == null) return;
-            for (int i = 0; i < 4; i++)
-                while (keys[i].wasPressed())
-                    ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(i));
+            if (client.player == null) {
+                if (comboWasDown[0]) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(7));
+                comboWasDown[0] = false;
+                return;
+            }
+            boolean comboDown = keys[0].isPressed() && keys[1].isPressed();
+            if (comboDown && !comboWasDown[0])
+                ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(6));
+            else if (!comboDown && comboWasDown[0])
+                ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(7));
+            comboWasDown[0] = comboDown;
+            if (!comboDown) {
+                while (keys[0].wasPressed()) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(0));
+                while (keys[1].wasPressed()) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(1));
+            } else {
+                while (keys[0].wasPressed()) { }
+                while (keys[1].wasPressed()) { }
+            }
+            while (keys[2].wasPressed()) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(2));
+            while (keys[3].wasPressed()) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(3));
         });
     }
 }
