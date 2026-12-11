@@ -34,7 +34,11 @@ public class CursedKingClient implements ClientModInitializer {
                 ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(7));
             comboWasDown[0] = comboDown;
             if (!comboDown) {
-                while (keys[0].wasPressed()) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(0));
+                while (keys[0].wasPressed()) {
+                    boolean shift = InputUtil.isKeyPressed(client.getWindow(), GLFW.GLFW_KEY_LEFT_SHIFT)
+                            || InputUtil.isKeyPressed(client.getWindow(), GLFW.GLFW_KEY_RIGHT_SHIFT);
+                    ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(shift ? 4 : 0));
+                }
                 while (keys[1].wasPressed()) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(1));
             } else {
                 while (keys[0].wasPressed()) { }
