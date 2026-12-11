@@ -23,26 +23,7 @@ import java.util.*;
 
 public final class Abilities {
     public static final String TAG = "cursed_king";
-    public static final float MAX_ENERGY = 1000f;
-
-    // ability ids: 0 slash barrage, 1 cleave, 2 flame arrow, 3 domain expansion
-    static final int[] COST = {150, 50, 250, 600};
-    static final int[] COOLDOWN = {100, 10, 60, 1200}; // ticks
-
-    // ---- tweakable numbers ----
-    static final int SLASH_RADIUS = 100;
-    static final float SLASH_DAMAGE = 300f;
-    static final int FLAME_RADIUS = 30;
-    static final float FLAME_DAMAGE = 400f;
-    static final float CLEAVE_BASE = 60f;      // + 50% of target max health
-    static final int DOMAIN_FLATTEN_RADIUS = 200;
-    static final int DOMAIN_DOME_RADIUS = 40;
-    static final float DOMAIN_DRAIN_PER_TICK = 3.0f; // drains continuously while active
-    static final float DOMAIN_DAMAGE = 500f;   // every 5 ticks
-    static final float COMBO_DRAIN_PER_TICK = 18.0f; // very mana-hungry while R+G are held
-    static final int COMBO_PULSE_INTERVAL = 4;       // repeat both attacks every 4 ticks
-    static final int SLASH_RANGE = 100;
-    static final int BUDGET = 100_000;         // block lookups per tick (lower = less lag, slower wipe)
+    // Ability ids: 0 slash barrage, 1 cleave, 2 flame arrow, 3 domain expansion.\n    static final int BUDGET = 100_000; // block lookups per tick (lower = less lag, slower wipe)
 
     static final Map<UUID, Float> ENERGY = new HashMap<>();
     static final Map<UUID, long[]> READY = new HashMap<>();
@@ -70,18 +51,18 @@ public final class Abilities {
             msg(p, "You return to human form.");
         } else {
             p.addCommandTag(TAG);
-            ENERGY.put(p.getUuid(), MAX_ENERGY);
+            ENERGY.put(p.getUuid(), CursedKingConfig.get().energy.maximum);
             msg(p, "The Cursed King awakens.  R Slash | G Cleave | V Flame | B Domain");
         }
     }
 
     public static void addEnergy(ServerPlayerEntity p, float amt) {
-        ENERGY.merge(p.getUuid(), amt, (a, b) -> Math.min(MAX_ENERGY, a + b));
+        ENERGY.merge(p.getUuid(), amt, (a, b) -> Math.min(CursedKingConfig.get().energy.maximum, a + b));
     }
 
     /** Called every tick for each transformed player. */
     public static void tickKing(ServerPlayerEntity p, int serverTick) {
-        addEnergy(p, 1.0f); // 20/sec
+        addEnergy(p, CursedKingConfig.get().energy.passiveRestorationPerTick);
         if (serverTick % 20 == 0) {
             p.addStatusEffect(new StatusEffectInstance(StatusEffects.HEALTH_BOOST, 100, 4, true, false));
             p.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, 100, 3, true, false));
@@ -94,7 +75,7 @@ public final class Abilities {
             w.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, p.getX(), p.getY() + 1, p.getZ(), 2, 0.4, 0.8, 0.4, 0.01);
         }
         if (serverTick % 10 == 0) {
-            int e = (int) ENERGY.getOrDefault(p.getUuid(), MAX_ENERGY).floatValue();
+            int e = (int) ENERGY.getOrDefault(p.getUuid(), CursedKingConfig.get().energy.maximum).floatValue();
             msg(p, "Cursed Energy " + e + " / " + (int) MAX_ENERGY);
         }
     }
@@ -103,13 +84,13 @@ public final class Abilities {
         if (!isKing(p) || id < 0 || id > 7) return;
         ServerWorld w = (ServerWorld) p.getWorld();
         long now = w.getTime();
-        long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[4]);
+        long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[4]);\n        CursedKingConfig.Settings cfg = CursedKingConfig.get();
 
         // Holding R+G starts a sustained combined barrage; releasing either key stops it.
         if (id == 6) {
             if (ACTIVE_COMBOS.add(p.getUuid())) {
                 COMBO_TICKS.put(p.getUuid(), 0);
-                msg(p, "Dismantle + Cleave barrage engaged. Energy drain: 18/tick.");
+                msg(p, "Dismantle + Cleave barrage engaged. Energy drain: " + cfg.combo.energyDrainPerTick + "/tick.");
             }
             return;
         }
@@ -132,7 +113,7 @@ public final class Abilities {
         if (id == 5) {
             if (now < ready[0] || now < ready[1]) { msg(p, "One of the attacks is still on cooldown"); return; }
             float e = ENERGY.getOrDefault(p.getUuid(), MAX_ENERGY);
-            int combinedCost = COST[0] + COST[1];
+            int combinedCost = (int) (cfg.horizontal.cost + cfg.cleave.cost);
             if (e < combinedCost) { msg(p, "Not enough cursed energy"); return; }
             ENERGY.put(p.getUuid(), e - combinedCost);
             ready[0] = now + COOLDOWN[0];
@@ -172,7 +153,7 @@ public final class Abilities {
                 COMBO_TICKS.remove(id);
                 continue;
             }
-            float energy = ENERGY.getOrDefault(id, MAX_ENERGY) - COMBO_DRAIN_PER_TICK;
+            CursedKingConfig.Settings cfg = CursedKingConfig.get();\n            float energy = ENERGY.getOrDefault(id, cfg.energy.maximum) - cfg.combo.energyDrainPerTick;
             ENERGY.put(id, Math.max(0f, energy));
             if (energy <= 0f) {
                 it.remove();
@@ -182,10 +163,10 @@ public final class Abilities {
             }
             int ticks = COMBO_TICKS.getOrDefault(id, 0) + 1;
             COMBO_TICKS.put(id, ticks);
-            if (ticks % COMBO_PULSE_INTERVAL == 0) {
+            if (ticks % Math.max(1, cfg.combo.pulseIntervalTicks) == 0) {
                 ServerWorld world = (ServerWorld) p.getWorld();
                 // Cycle through horizontal Dismantle, vertical Dismantle, and Cleave.
-                int attack = (ticks / COMBO_PULSE_INTERVAL - 1) % 3;
+                int attack = (ticks / Math.max(1, cfg.combo.pulseIntervalTicks) - 1) % 3;
                 if (attack == 0) slashBarrage(p, world, false);
                 else if (attack == 1) slashBarrage(p, world, true);
                 else cleave(p, world);
@@ -228,7 +209,7 @@ public final class Abilities {
     }
 
     static void flameArrow(ServerPlayerEntity p, ServerWorld w) {
-        HitResult hit = p.raycast(150, 1f, false);
+        CursedKingConfig.FlameSettings cfg = CursedKingConfig.get().flame;\n        HitResult hit = p.raycast((float) cfg.aimRange, 1f, false);
         Vec3d start = p.getEyePos(), end = hit.getPos();
         Vec3d dir = end.subtract(start);
         double len = dir.length();
@@ -241,10 +222,10 @@ public final class Abilities {
         w.createExplosion(null, end.x, end.y, end.z, 0f, World.ExplosionSourceType.NONE); // sound/particles only
         w.spawnParticles(ParticleTypes.EXPLOSION_EMITTER, end.x, end.y, end.z, 8, 10, 10, 10, 0);
         w.spawnParticles(ParticleTypes.LAVA, end.x, end.y, end.z, 200, 12, 12, 12, 0);
-        damageSphere(w, p, end, FLAME_RADIUS, FLAME_DAMAGE);
+        damageSphere(w, p, end, cfg.damageRadius, cfg.damage);
         BlockPos b = BlockPos.ofFloored(end);
         // wipes EVERYTHING in range, including black domain blocks
-        JOBS.add(new WipeJob(w, b.getX(), b.getY(), b.getZ(), FLAME_RADIUS, false, 0, null));
+        JOBS.add(new WipeJob(w, b.getX(), b.getY(), b.getZ(), (int) cfg.terrainWipeRadius, false, 0, null));
     }
 
     static void domain(ServerPlayerEntity p, ServerWorld w) {
@@ -253,11 +234,11 @@ public final class Abilities {
         DOMAINS.add(d);
         msg(p, "Domain Expansion: flattening 200 blocks...");
         // 1) flatten everything at/above your feet in a 200 radius cylinder, 2) then raise the dome
-        JOBS.add(new WipeJob(w, o.getX(), o.getY(), o.getZ(), DOMAIN_FLATTEN_RADIUS, true, o.getY(), () -> { if (DOMAINS.contains(d)) buildShell(d); }));
+        JOBS.add(new WipeJob(w, o.getX(), o.getY(), o.getZ(), CursedKingConfig.get().domain.flattenRadius, true, o.getY(), () -> { if (DOMAINS.contains(d)) buildShell(d); }));
     }
 
     static void buildShell(Domain d) {
-        int R = DOMAIN_DOME_RADIUS;
+        int R = CursedKingConfig.get().domain.domeRadius;
         d.shell = new ArrayList<>();
         BlockState black = Blocks.BLACK_CONCRETE.getDefaultState();
         BlockPos.Mutable m = new BlockPos.Mutable();
@@ -284,7 +265,7 @@ public final class Abilities {
                 continue;
             }
             // Drain from the moment the domain is activated, including its terrain setup.
-            float energy = ENERGY.getOrDefault(d.owner, 0f) - DOMAIN_DRAIN_PER_TICK;
+            CursedKingConfig.DomainSettings cfg = CursedKingConfig.get().domain;\n            float energy = ENERGY.getOrDefault(d.owner, 0f) - cfg.energyDrainPerTick;
             ENERGY.put(d.owner, Math.max(0f, energy));
             if (energy <= 0f) {
                 removeDomainShell(d);
@@ -294,15 +275,15 @@ public final class Abilities {
             }
             if (d.shell == null) continue; // still flattening/building
 
-            if (d.w.getTime() % 5 == 0) {
+            if (d.w.getTime() % Math.max(1, cfg.damageIntervalTicks) == 0) {
                 DamageSource src = d.w.getDamageSources().playerAttack(owner);
                 Vec3d c = Vec3d.ofCenter(d.origin);
-                double R = DOMAIN_DOME_RADIUS;
+                double R = cfg.domeRadius;
                 Box box = new Box(c.x - R, c.y - 2, c.z - R, c.x + R, c.y + R, c.z + R);
                 for (LivingEntity t : d.w.getEntitiesByClass(LivingEntity.class, box,
                         x -> x.isAlive() && !x.getUuid().equals(d.owner) && x.squaredDistanceTo(c) <= R * R)) {
                     t.timeUntilRegen = 0;
-                    t.damage(src, DOMAIN_DAMAGE);
+                    t.damage(src, cfg.damage);
                     Vec3d target = new Vec3d(t.getX(), t.getY() + t.getHeight() / 2, t.getZ());
                     spawnSlashArc(d.w, target, target.subtract(c), 2.8, 1.7);
                     d.w.spawnParticles(ParticleTypes.CRIT, t.getX(), t.getY() + t.getHeight() / 2, t.getZ(), 28, 0.8, 0.8, 0.8, 0.15);
