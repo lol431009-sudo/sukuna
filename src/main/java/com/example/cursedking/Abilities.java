@@ -21,32 +21,38 @@ import java.util.*;
 
 public final class Abilities {
     public static final String TAG = "cursed_king";
-    public static final float MAX_ENERGY = 10000f;
+    public static final float MAX_ENERGY = 1000f;
 
     // ability ids: 0 slash barrage, 1 cleave, 2 flame arrow, 3 domain expansion
     static final int[] COST = {150, 50, 250, 600};
-    static final int[] COOLDOWN = {50, 10, 60, 120}; // ticks
+    static final int[] COOLDOWN = {100, 10, 60, 1200}; // ticks
 
     // ---- tweakable numbers ----
-    static final int SLASH_RADIUS = 20;
+    static final int SLASH_RADIUS = 100;
     static final float SLASH_DAMAGE = 300f;
-    static final int FLAME_RADIUS = 50;
+    static final int FLAME_RADIUS = 30;
     static final float FLAME_DAMAGE = 400f;
     static final float CLEAVE_BASE = 60f;      // + 50% of target max health
-    static final int DOMAIN_FLATTEN_RADIUS = 50;
-    static final int DOMAIN_DOME_RADIUS = 50;
-    static final int DOMAIN_TICKS = 1200;       // 1min of slashing
+    static final int DOMAIN_FLATTEN_RADIUS = 200;
+    static final int DOMAIN_DOME_RADIUS = 40;
+    static final float DOMAIN_DRAIN_PER_TICK = 3.0f; // drains continuously while active
     static final float DOMAIN_DAMAGE = 500f;   // every 5 ticks
+    static final float COMBO_DRAIN_PER_TICK = 18.0f; // very mana-hungry while R+G are held
+    static final int COMBO_PULSE_INTERVAL = 4;       // repeat both attacks every 4 ticks
+    static final int SLASH_RANGE = 100;
+    static final double SLASH_HALF_WIDTH = 4.5;
     static final int BUDGET = 100_000;         // block lookups per tick (lower = less lag, slower wipe)
 
     static final Map<UUID, Float> ENERGY = new HashMap<>();
     static final Map<UUID, long[]> READY = new HashMap<>();
     static final ArrayDeque<WipeJob> JOBS = new ArrayDeque<>();
     static final List<Domain> DOMAINS = new ArrayList<>();
+    static final Set<UUID> ACTIVE_COMBOS = new HashSet<>();
+    static final Map<UUID, Integer> COMBO_TICKS = new HashMap<>();
 
     static final class Domain {
         final ServerWorld w; final UUID owner; final BlockPos origin;
-        List<BlockPos> shell; int ticks = DOMAIN_TICKS;
+        List<BlockPos> shell;
         Domain(ServerWorld w, UUID owner, BlockPos origin) { this.w = w; this.owner = owner; this.origin = origin; }
     }
 
@@ -93,18 +99,59 @@ public final class Abilities {
     }
 
     public static void use(ServerPlayerEntity p, int id) {
-        if (id < 0 || id > 3 || !isKing(p)) return;
+        if (!isKing(p) || id < 0 || id > 7) return;
         ServerWorld w = (ServerWorld) p.getWorld();
         long now = w.getTime();
         long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[4]);
-        if (now < ready[id]) { msg(p, "Cooldown: " + ((ready[id] - now) / 20 + 1) + "s"); return; }
+
+        // Holding R+G starts a sustained combined barrage; releasing either key stops it.
+        if (id == 6) {
+            if (ACTIVE_COMBOS.add(p.getUuid())) {
+                COMBO_TICKS.put(p.getUuid(), 0);
+                msg(p, "Dismantle + Cleave barrage engaged. Energy drain: 18/tick.");
+            }
+            return;
+        }
+        if (id == 7) {
+            ACTIVE_COMBOS.remove(p.getUuid());
+            COMBO_TICKS.remove(p.getUuid());
+            return;
+        }
+
+        // B toggles the currently active domain closed; opening still uses the normal cost/cooldown.
+        if (id == 3) {
+            Domain active = DOMAINS.stream().filter(d -> d.owner.equals(p.getUuid()) && d.w == w).findFirst().orElse(null);
+            if (active != null) {
+                closeDomain(active, p, "Malevolent Shrine closed.");
+                return;
+            }
+        }
+
+        // Shift+G: fire the straight-line Dismantle wave and Cleave together.
+        if (id == 5) {
+            if (now < ready[0] || now < ready[1]) { msg(p, "One of the attacks is still on cooldown"); return; }
+            float e = ENERGY.getOrDefault(p.getUuid(), MAX_ENERGY);
+            int combinedCost = COST[0] + COST[1];
+            if (e < combinedCost) { msg(p, "Not enough cursed energy"); return; }
+            ENERGY.put(p.getUuid(), e - combinedCost);
+            ready[0] = now + COOLDOWN[0];
+            ready[1] = now + COOLDOWN[1];
+            slashBarrage(p, w, false);
+            cleave(p, w);
+            return;
+        }
+
+        // Shift+R is the same straight-line slash rotated 90 degrees.
+        boolean rotatedSlash = id == 4;
+        int ability = rotatedSlash ? 0 : id;
+        if (now < ready[ability]) { msg(p, "Cooldown: " + ((ready[ability] - now) / 20 + 1) + "s"); return; }
         float e = ENERGY.getOrDefault(p.getUuid(), MAX_ENERGY);
-        if (e < COST[id]) { msg(p, "Not enough cursed energy"); return; }
-        if (id == 3 && DOMAINS.stream().anyMatch(d -> d.owner.equals(p.getUuid()))) { msg(p, "Domain already active"); return; }
-        ENERGY.put(p.getUuid(), e - COST[id]);
-        ready[id] = now + COOLDOWN[id];
-        switch (id) {
-            case 0 -> slashBarrage(p, w);
+        if (e < COST[ability]) { msg(p, "Not enough cursed energy"); return; }
+        if (ability == 3 && DOMAINS.stream().anyMatch(d -> d.owner.equals(p.getUuid()))) { msg(p, "Domain already active"); return; }
+        ENERGY.put(p.getUuid(), e - COST[ability]);
+        ready[ability] = now + COOLDOWN[ability];
+        switch (ability) {
+            case 0 -> slashBarrage(p, w, rotatedSlash);
             case 1 -> cleave(p, w);
             case 2 -> flameArrow(p, w);
             case 3 -> domain(p, w);
@@ -113,28 +160,52 @@ public final class Abilities {
 
     // ---------------- abilities ----------------
 
-    static void slashBarrage(ServerPlayerEntity p, ServerWorld w) {
-        Vec3d c = p.getPos();
-        Random rnd = new Random();
+    /** Sustained R+G combo. Costs energy continuously and emits both attacks repeatedly. */
+    static void tickContinuousCombos(MinecraftServer server) {
+        Iterator<UUID> it = ACTIVE_COMBOS.iterator();
+        while (it.hasNext()) {
+            UUID id = it.next();
+            ServerPlayerEntity p = server.getPlayerManager().getPlayer(id);
+            if (p == null || !p.isAlive() || !isKing(p)) {
+                it.remove();
+                COMBO_TICKS.remove(id);
+                continue;
+            }
+            float energy = ENERGY.getOrDefault(id, MAX_ENERGY) - COMBO_DRAIN_PER_TICK;
+            ENERGY.put(id, Math.max(0f, energy));
+            if (energy <= 0f) {
+                it.remove();
+                COMBO_TICKS.remove(id);
+                msg(p, "Cursed energy depleted. Barrage stopped.");
+                continue;
+            }
+            int ticks = COMBO_TICKS.getOrDefault(id, 0) + 1;
+            COMBO_TICKS.put(id, ticks);
+            if (ticks % COMBO_PULSE_INTERVAL == 0) {
+                ServerWorld world = (ServerWorld) p.getWorld();
+                slashBarrage(p, world, false);
+                cleave(p, world);
+            }
+        }
+    }
 
-        // Large, clearly visible white slash arcs scattered through the attack zone.
-        for (int i = 0; i < 22; i++) {
-            double a = rnd.nextDouble() * Math.PI * 2;
-            double d = 5 + rnd.nextDouble() * 34;
-            Vec3d dir = new Vec3d(Math.cos(a), 0, Math.sin(a));
-            Vec3d at = c.add(dir.multiply(d)).add(0, rnd.nextDouble() * 12 - 3, 0);
-            spawnSlashArc(w, at, dir, 5.0, 3.0);
+    static void slashBarrage(ServerPlayerEntity p, ServerWorld w, boolean rotated) {
+        Vec3d look = p.getRotationVec(1f);
+        Vec3d dir = new Vec3d(look.x, 0, look.z);
+        if (dir.lengthSquared() < 0.0001) dir = new Vec3d(0, 0, 1);
+        dir = dir.normalize();
+        if (rotated) dir = new Vec3d(-dir.z, 0, dir.x);
+        Vec3d start = p.getEyePos().add(dir.multiply(2.5));
+
+        // A continuous forward lane of bright, transverse slash marks (not a radial burst).
+        for (double distance = 3; distance <= SLASH_RANGE; distance += 3.0) {
+            Vec3d at = start.add(dir.multiply(distance));
+            spawnSlashArc(w, at, dir, 4.2, 1.9);
+            if (((int) distance) % 12 == 3) {
+                w.spawnParticles(ParticleTypes.CRIT, at.x, at.y, at.z, 10, 1.8, 1.1, 1.8, 0.04);
+            }
         }
-        // Extra sparks make the slashes stand out at a distance.
-        for (int i = 0; i < 260; i++) {
-            double a = rnd.nextDouble() * Math.PI * 2, d = 3 + rnd.nextDouble() * 45;
-            w.spawnParticles(ParticleTypes.CRIT,
-                    c.x + Math.cos(a) * d, c.y + rnd.nextDouble() * 18 - 3,
-                    c.z + Math.sin(a) * d, 1, 0.12, 0.12, 0.12, 0.02);
-        }
-        damageSphere(w, p, c, SLASH_RADIUS, SLASH_DAMAGE);
-        BlockPos b = p.getBlockPos();
-        JOBS.add(new WipeJob(w, b.getX(), b.getY(), b.getZ(), SLASH_RADIUS, false, 0, null));
+        damageLine(w, p, start, dir, SLASH_RANGE, SLASH_HALF_WIDTH, SLASH_DAMAGE);
     }
 
     /** Damage only. Never touches blocks. */
@@ -184,7 +255,7 @@ public final class Abilities {
         DOMAINS.add(d);
         msg(p, "Domain Expansion: flattening 200 blocks...");
         // 1) flatten everything at/above your feet in a 200 radius cylinder, 2) then raise the dome
-        JOBS.add(new WipeJob(w, o.getX(), o.getY(), o.getZ(), DOMAIN_FLATTEN_RADIUS, true, o.getY(), () -> buildShell(d)));
+        JOBS.add(new WipeJob(w, o.getX(), o.getY(), o.getZ(), DOMAIN_FLATTEN_RADIUS, true, o.getY(), () -> { if (DOMAINS.contains(d)) buildShell(d); }));
     }
 
     static void buildShell(Domain d) {
@@ -208,11 +279,25 @@ public final class Abilities {
         Iterator<Domain> it = DOMAINS.iterator();
         while (it.hasNext()) {
             Domain d = it.next();
-            if (d.shell == null) continue; // still flattening
-            d.ticks--;
-            if (d.ticks % 5 == 0) {
-                ServerPlayerEntity owner = server.getPlayerManager().getPlayer(d.owner);
-                DamageSource src = owner != null ? d.w.getDamageSources().playerAttack(owner) : d.w.getDamageSources().magic();
+            ServerPlayerEntity owner = server.getPlayerManager().getPlayer(d.owner);
+            if (owner == null || owner.getWorld() != d.w) {
+                removeDomainShell(d);
+                it.remove();
+                continue;
+            }
+            // Drain from the moment the domain is activated, including its terrain setup.
+            float energy = ENERGY.getOrDefault(d.owner, 0f) - DOMAIN_DRAIN_PER_TICK;
+            ENERGY.put(d.owner, Math.max(0f, energy));
+            if (energy <= 0f) {
+                removeDomainShell(d);
+                it.remove();
+                msg(owner, "Cursed energy depleted. Malevolent Shrine collapsed.");
+                continue;
+            }
+            if (d.shell == null) continue; // still flattening/building
+
+            if (d.w.getTime() % 5 == 0) {
+                DamageSource src = d.w.getDamageSources().playerAttack(owner);
                 Vec3d c = Vec3d.ofCenter(d.origin);
                 double R = DOMAIN_DOME_RADIUS;
                 Box box = new Box(c.x - R, c.y - 2, c.z - R, c.x + R, c.y + R, c.z + R);
@@ -225,22 +310,30 @@ public final class Abilities {
                     d.w.spawnParticles(ParticleTypes.CRIT, t.getX(), t.getY() + t.getHeight() / 2, t.getZ(), 28, 0.8, 0.8, 0.8, 0.15);
                     d.w.spawnParticles(ParticleTypes.DAMAGE_INDICATOR, t.getX(), t.getY() + t.getHeight() / 2, t.getZ(), 8, 0.5, 0.5, 0.5, 0.08);
                 }
-                Random rnd = new Random();
-                // Slashes keep flashing around the inside of Malevolent Shrine.
-                for (int i = 0; i < 14; i++) {
-                    double a = rnd.nextDouble() * Math.PI * 2;
-                    double dd = 4 + rnd.nextDouble() * (R * 0.72);
-                    Vec3d dir = new Vec3d(-Math.sin(a), 0, Math.cos(a));
-                    Vec3d at = c.add(Math.cos(a) * dd, rnd.nextDouble() * 13, Math.sin(a) * dd);
-                    spawnSlashArc(d.w, at, dir, 3.4, 2.0);
+                // Long, straight slash streaks sweep across the shrine instead of a ring of random marks.
+                for (int lane = -3; lane <= 3; lane++) {
+                    Vec3d laneStart = c.add(lane * 5.0, 2 + Math.abs(lane), -R + 5);
+                    Vec3d laneDir = new Vec3d(0, 0, 1);
+                    for (double z = 0; z <= R * 2 - 10; z += 6) {
+                        Vec3d at = laneStart.add(laneDir.multiply(z));
+                        spawnSlashArc(d.w, at, laneDir, 3.2, 1.6);
+                    }
                 }
             }
-            if (d.ticks <= 0) {
-                for (BlockPos pos : d.shell)
-                    if (d.w.getBlockState(pos).isOf(Blocks.BLACK_CONCRETE)) d.w.setBlockState(pos, Blocks.AIR.getDefaultState(), WipeJob.FLAGS);
-                it.remove();
-            }
         }
+    }
+
+    static void closeDomain(Domain d, ServerPlayerEntity owner, String message) {
+        removeDomainShell(d);
+        DOMAINS.remove(d);
+        if (owner != null) msg(owner, message);
+    }
+
+    static void removeDomainShell(Domain d) {
+        if (d.shell == null) return;
+        for (BlockPos pos : d.shell)
+            if (d.w.getBlockState(pos).isOf(Blocks.BLACK_CONCRETE))
+                d.w.setBlockState(pos, Blocks.AIR.getDefaultState(), WipeJob.FLAGS);
     }
 
     // ---------------- helpers ----------------
@@ -257,6 +350,24 @@ public final class Abilities {
             w.spawnParticles(ParticleTypes.SWEEP_ATTACK, pos.x, pos.y, pos.z, 1, 0, 0, 0, 0);
             if (i % 2 == 0)
                 w.spawnParticles(ParticleTypes.CRIT, pos.x, pos.y, pos.z, 2, 0.08, 0.08, 0.08, 0.015);
+        }
+    }
+
+    static void damageLine(ServerWorld w, ServerPlayerEntity p, Vec3d start, Vec3d dir, double length, double halfWidth, float dmg) {
+        Vec3d end = start.add(dir.multiply(length));
+        Box box = new Box(Math.min(start.x, end.x) - halfWidth, Math.min(start.y, end.y) - 5,
+                Math.min(start.z, end.z) - halfWidth, Math.max(start.x, end.x) + halfWidth,
+                Math.max(start.y, end.y) + 5, Math.max(start.z, end.z) + halfWidth);
+        DamageSource src = w.getDamageSources().playerAttack(p);
+        for (LivingEntity e : w.getEntitiesByClass(LivingEntity.class, box, x -> x != p && x.isAlive())) {
+            Vec3d target = e.getPos().add(0, e.getHeight() / 2, 0).subtract(start);
+            double along = target.dotProduct(dir);
+            if (along < 0 || along > length) continue;
+            Vec3d closest = start.add(dir.multiply(along));
+            if (target.subtract(dir.multiply(along)).lengthSquared() <= halfWidth * halfWidth + 25) {
+                e.timeUntilRegen = 0;
+                e.damage(src, dmg);
+            }
         }
     }
 
