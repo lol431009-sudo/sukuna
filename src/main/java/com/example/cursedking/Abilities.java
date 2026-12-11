@@ -40,7 +40,6 @@ public final class Abilities {
     static final float COMBO_DRAIN_PER_TICK = 18.0f; // very mana-hungry while R+G are held
     static final int COMBO_PULSE_INTERVAL = 4;       // repeat both attacks every 4 ticks
     static final int SLASH_RANGE = 100;
-    static final double SLASH_HALF_WIDTH = 4.5;
     static final int BUDGET = 100_000;         // block lookups per tick (lower = less lag, slower wipe)
 
     static final Map<UUID, Float> ENERGY = new HashMap<>();
@@ -141,9 +140,9 @@ public final class Abilities {
             return;
         }
 
-        // Shift+R is the same straight-line slash rotated 90 degrees.
-        boolean rotatedSlash = id == 4;
-        int ability = rotatedSlash ? 0 : id;
+        // Shift+R fires the vertical version; normal R fires the horizontal version.
+        boolean verticalSlash = id == 4;
+        int ability = verticalSlash ? 0 : id;
         if (now < ready[ability]) { msg(p, "Cooldown: " + ((ready[ability] - now) / 20 + 1) + "s"); return; }
         float e = ENERGY.getOrDefault(p.getUuid(), MAX_ENERGY);
         if (e < COST[ability]) { msg(p, "Not enough cursed energy"); return; }
@@ -151,7 +150,7 @@ public final class Abilities {
         ENERGY.put(p.getUuid(), e - COST[ability]);
         ready[ability] = now + COOLDOWN[ability];
         switch (ability) {
-            case 0 -> slashBarrage(p, w, rotatedSlash);
+            case 0 -> slashBarrage(p, w, verticalSlash);
             case 1 -> cleave(p, w);
             case 2 -> flameArrow(p, w);
             case 3 -> domain(p, w);
@@ -189,16 +188,18 @@ public final class Abilities {
         }
     }
 
-    static void slashBarrage(ServerPlayerEntity p, ServerWorld w, boolean rotated) {
+    static void slashBarrage(ServerPlayerEntity p, ServerWorld w, boolean vertical) {
         Vec3d look = p.getRotationVec(1f);
         Vec3d dir = new Vec3d(look.x, 0, look.z);
         if (dir.lengthSquared() < 0.0001) dir = new Vec3d(0, 0, 1);
         dir = dir.normalize();
-        if (rotated) dir = new Vec3d(-dir.z, 0, dir.x);
         Vec3d start = p.getEyePos().add(dir.multiply(2.5));
+        CursedKingConfig.SlashSettings cfg = vertical
+                ? CursedKingConfig.get().vertical : CursedKingConfig.get().horizontal;
+        CursedKingConfig.Settings settings = CursedKingConfig.get();
 
-        // Spawn a travelling cut. Its narrow hitbox advances each server tick.
-        TravellingSlash.spawn(w, p, start, dir, SLASH_RANGE, SLASH_HALF_WIDTH, SLASH_DAMAGE, true);
+        TravellingSlash.spawn(w, p, start, dir, vertical, cfg.length, cfg.damage,
+                cfg.thickness, settings.cuttingEnabled, settings.cuttingWidth, settings.travelSpeed);
     }
 
     /** Damage only. Never touches blocks. */
