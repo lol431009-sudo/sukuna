@@ -32,8 +32,6 @@ public final class Abilities {
     static final ArrayDeque<WipeJob> JOBS = new ArrayDeque<>();
     static final List<Domain> DOMAINS = new ArrayList<>();
     static final List<FugaProjectile> FUGA_PROJECTILES = new ArrayList<>();
-    static final Set<UUID> ACTIVE_COMBOS = new HashSet<>();
-    static final Map<UUID, Integer> COMBO_TICKS = new HashMap<>();
 
     static final class Domain {
         final ServerWorld w; final UUID owner; final BlockPos origin;
@@ -92,26 +90,23 @@ public final class Abilities {
         long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[5]);
         CursedKingConfig.Settings cfg = CursedKingConfig.get();
 
-        // Holding R+G starts a sustained combined barrage; releasing either key stops it.
+        // R+G fires one large six-line Dismantle lattice and one normal Cleave.
         if (id == 6) {
-            if (!ACTIVE_COMBOS.contains(p.getUuid())) {
-                if (now < ready[4]) { msg(p, "Combo cooldown: " + ((ready[4] - now) / 20 + 1) + "s"); return; }
-                float energy = ENERGY.getOrDefault(p.getUuid(), cfg.energy.maximum);
-                if (energy < cfg.combo.activationCost) { msg(p, "Not enough cursed energy"); return; }
-                ENERGY.put(p.getUuid(), energy - cfg.combo.activationCost);
-                ready[4] = now + cfg.combo.cooldownTicks;
-                ACTIVE_COMBOS.add(p.getUuid());
-                COMBO_TICKS.put(p.getUuid(), 0);
-                msg(p, "Dismantle + Cleave barrage engaged. Activation: " + cfg.combo.activationCost
-                        + " | drain: " + cfg.combo.energyDrainPerTick + "/tick.");
-            }
+            if (now < ready[4]) { msg(p, "Combo cooldown: " + ((ready[4] - now) / 20 + 1) + "s"); return; }
+            if (now < ready[0] || now < ready[1]) { msg(p, "Slash or Cleave is still on cooldown"); return; }
+            float cost = cfg.horizontal.cost + cfg.vertical.cost + cfg.cleave.cost;
+            float energy = ENERGY.getOrDefault(p.getUuid(), cfg.energy.maximum);
+            if (energy < cost) { msg(p, "Not enough cursed energy (" + (int) cost + " required)"); return; }
+            ENERGY.put(p.getUuid(), energy - cost);
+            ready[0] = now + Math.max(cfg.horizontal.cooldownTicks, cfg.vertical.cooldownTicks);
+            ready[1] = now + cfg.cleave.cooldownTicks;
+            ready[4] = now + cfg.combo.cooldownTicks;
+            dismantleGrid(p, w);
+            cleave(p, w);
+            msg(p, "Dismantle lattice + Cleave!");
             return;
         }
-        if (id == 7) {
-            ACTIVE_COMBOS.remove(p.getUuid());
-            COMBO_TICKS.remove(p.getUuid());
-            return;
-        }
+        if (id == 7) return;
 
         // B toggles the currently active domain closed; opening still uses the normal cost/cooldown.
         if (id == 3) {
@@ -169,37 +164,31 @@ public final class Abilities {
 
     // ---------------- abilities ----------------
 
-    /** Sustained R+G combo. Costs energy continuously and emits both attacks repeatedly. */
-    static void tickContinuousCombos(MinecraftServer server) {
-        Iterator<UUID> it = ACTIVE_COMBOS.iterator();
-        while (it.hasNext()) {
-            UUID id = it.next();
-            ServerPlayerEntity p = server.getPlayerManager().getPlayer(id);
-            if (p == null || !p.isAlive() || !isKing(p)) {
-                it.remove();
-                COMBO_TICKS.remove(id);
-                continue;
-            }
-            CursedKingConfig.Settings cfg = CursedKingConfig.get();
-            float energy = ENERGY.getOrDefault(id, cfg.energy.maximum) - cfg.combo.energyDrainPerTick;
-            ENERGY.put(id, Math.max(0f, energy));
-            if (energy <= 0f) {
-                it.remove();
-                COMBO_TICKS.remove(id);
-                msg(p, "Cursed energy depleted. Barrage stopped.");
-                continue;
-            }
-            int ticks = COMBO_TICKS.getOrDefault(id, 0) + 1;
-            COMBO_TICKS.put(id, ticks);
-            if (ticks % Math.max(1, cfg.combo.pulseIntervalTicks) == 0) {
-                ServerWorld world = (ServerWorld) p.getWorld();
-                // Cycle through horizontal Dismantle, vertical Dismantle, and Cleave.
-                int attack = (ticks / Math.max(1, cfg.combo.pulseIntervalTicks) - 1) % 3;
-                if (attack == 0) slashBarrage(p, world, false);
-                else if (attack == 1) slashBarrage(p, world, true);
-                else cleave(p, world);
-            }
-        }
+    /** One large # lattice: three horizontal and three vertical travelling Dismantles. */
+    static void dismantleGrid(ServerPlayerEntity p, ServerWorld w) {
+        CursedKingConfig.Settings settings = CursedKingConfig.get();
+        CursedKingConfig.ComboSettings combo = settings.combo;
+        Vec3d dir = p.getRotationVec(1f).normalize();
+        Vec3d right = dir.crossProduct(new Vec3d(0, 1, 0));
+        if (right.lengthSquared() < 0.0001) right = new Vec3d(1, 0, 0);
+        else right = right.normalize();
+        Vec3d up = right.crossProduct(dir).normalize();
+        Vec3d start = p.getEyePos();
+        double spacing = combo.patternSpacing;
+        double length = combo.patternSize;
+        for (int i = -1; i <= 1; i++)
+            spawnConfiguredSlash(p, w, start.add(up.multiply(i * spacing)), dir, false, length);
+        for (int i = -1; i <= 1; i++)
+            spawnConfiguredSlash(p, w, start.add(right.multiply(i * spacing)), dir, true, length);
+    }
+
+    static void spawnConfiguredSlash(ServerPlayerEntity p, ServerWorld w, Vec3d start,
+                                     Vec3d dir, boolean vertical, double length) {
+        CursedKingConfig.SlashSettings cfg = vertical
+                ? CursedKingConfig.get().vertical : CursedKingConfig.get().horizontal;
+        CursedKingConfig.Settings settings = CursedKingConfig.get();
+        TravellingSlash.spawn(w, p, start, dir, vertical, length, cfg.damage,
+                cfg.thickness, cfg.range, settings.cuttingEnabled, settings.cuttingWidth, settings.travelSpeed);
     }
 
     static void slashBarrage(ServerPlayerEntity p, ServerWorld w, boolean vertical) {
@@ -479,7 +468,6 @@ public final class Abilities {
     }
 
     static void tickServer(MinecraftServer server) {
-        tickContinuousCombos(server);
         tickDomains(server);
         Iterator<FugaProjectile> fuga = FUGA_PROJECTILES.iterator();
         while (fuga.hasNext()) if (fuga.next().tick(server)) fuga.remove();
