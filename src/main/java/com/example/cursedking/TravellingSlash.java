@@ -145,6 +145,7 @@ final class TravellingSlash {
             for (int dy = -radius; dy <= radius; dy++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     BlockPos pos = BlockPos.ofFloored(point.x + dx, point.y + dy, point.z + dz);
+                    if (Abilities.isDomainProtected(world, pos)) continue;
                     BlockState state = world.getBlockState(pos);
                     if (state.isAir() || state.isOf(Blocks.BEDROCK)
                             || state.getHardness(world, pos) < 0) continue;
