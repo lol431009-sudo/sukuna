@@ -86,7 +86,7 @@ public final class Abilities {
     }
 
     public static void use(ServerPlayerEntity p, int id) {
-        if (!isKing(p) || id < 0 || id > 7) return;
+        if (!isKing(p) || id < 0 || id > 9) return;
         ServerWorld w = (ServerWorld) p.getWorld();
         long now = w.getTime();
         if (id == 8) { startFugaCharge(p, w); return; }
