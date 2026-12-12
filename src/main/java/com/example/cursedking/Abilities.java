@@ -14,6 +14,7 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.hit.HitResult;
+import net.minecraft.world.RaycastContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
@@ -30,6 +31,7 @@ public final class Abilities {
     static final Map<UUID, long[]> READY = new HashMap<>();
     static final ArrayDeque<WipeJob> JOBS = new ArrayDeque<>();
     static final List<Domain> DOMAINS = new ArrayList<>();
+    static final List<FugaProjectile> FUGA_PROJECTILES = new ArrayList<>();
     static final Set<UUID> ACTIVE_COMBOS = new HashSet<>();
     static final Map<UUID, Integer> COMBO_TICKS = new HashMap<>();
 
@@ -237,23 +239,138 @@ public final class Abilities {
 
     static void flameArrow(ServerPlayerEntity p, ServerWorld w) {
         CursedKingConfig.FlameSettings cfg = CursedKingConfig.get().flame;
-        HitResult hit = p.raycast((float) cfg.aimRange, 1f, false);
-        Vec3d start = p.getEyePos(), end = hit.getPos();
-        Vec3d dir = end.subtract(start);
-        double len = dir.length();
-        dir = dir.normalize();
-        for (double t = 0; t < len; t += 0.45) {
-            double x = start.x + dir.x * t, y = start.y + dir.y * t, z = start.z + dir.z * t;
-            w.spawnParticles(ParticleTypes.FLAME, x, y, z, 3, 0.12, 0.12, 0.12, 0.015);
-            w.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, x, y, z, 1, 0.04, 0.04, 0.04, 0.005);
+        Vec3d dir = p.getRotationVec(1f).normalize();
+        Vec3d start = p.getEyePos().add(dir.multiply(1.1));
+        FUGA_PROJECTILES.add(new FugaProjectile(w, p.getUuid(), start, dir, cfg));
+        msg(p, "FUGA — charging...");
+    }
+
+    /** A short charge followed by a real, visible travelling fire arrow. */
+    static final class FugaProjectile {
+        final ServerWorld world;
+        final UUID owner;
+        final Vec3d direction;
+        final CursedKingConfig.FlameSettings cfg;
+        Vec3d position;
+        int chargeTicks;
+        double travelled;
+        boolean launched;
+
+        FugaProjectile(ServerWorld world, UUID owner, Vec3d position, Vec3d direction,
+                       CursedKingConfig.FlameSettings cfg) {
+            this.world = world; this.owner = owner; this.position = position;
+            this.direction = direction; this.cfg = cfg;
+            this.chargeTicks = Math.max(0, cfg.chargeTicks);
         }
-        w.createExplosion(null, end.x, end.y, end.z, 0f, World.ExplosionSourceType.NONE); // sound/particles only
-        w.spawnParticles(ParticleTypes.EXPLOSION_EMITTER, end.x, end.y, end.z, 8, cfg.visualSpread, cfg.visualSpread, cfg.visualSpread, 0);
-        w.spawnParticles(ParticleTypes.LAVA, end.x, end.y, end.z, 200, cfg.visualSpread, cfg.visualSpread, cfg.visualSpread, 0);
-        damageSphere(w, p, end, cfg.damageRadius, cfg.damage);
-        BlockPos b = BlockPos.ofFloored(end);
-        // wipes EVERYTHING in range, including black domain blocks
-        JOBS.add(new WipeJob(w, b.getX(), b.getY(), b.getZ(), (int) cfg.terrainWipeRadius, false, 0, null));
+
+        boolean tick(MinecraftServer server) {
+            ServerPlayerEntity player = server.getPlayerManager().getPlayer(owner);
+            if (player == null || !player.isAlive() || player.getWorld() != world) return true;
+
+            if (!launched) {
+                Vec3d hand = player.getEyePos().add(player.getRotationVec(1f).multiply(0.65))
+                        .add(0, -0.25, 0);
+                double swirl = (chargeTicks * 0.65);
+                for (int i = 0; i < 10; i++) {
+                    double a = swirl + i * Math.PI * 2 / 10.0;
+                    double radius = 0.25 + (cfg.chargeTicks - chargeTicks) * 0.035;
+                    double x = hand.x + Math.cos(a) * radius;
+                    double y = hand.y + Math.sin(a) * radius;
+                    double z = hand.z + Math.sin(a) * radius;
+                    world.spawnParticles(ParticleTypes.FLAME, x, y, z, 1, 0.025, 0.025, 0.025, 0.005);
+                    world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, x, y, z, 1, 0.01, 0.01, 0.01, 0.002);
+                }
+                world.spawnParticles(ParticleTypes.SMOKE, hand.x, hand.y, hand.z, 2, 0.08, 0.08, 0.08, 0.005);
+                if (--chargeTicks <= 0) {
+                    launched = true;
+                    world.playSound(null, player.getBlockPos(), net.minecraft.sound.SoundEvents.ITEM_FIRECHARGE_USE,
+                            net.minecraft.sound.SoundCategory.PLAYERS, 2.0f, 0.65f);
+                }
+                return false;
+            }
+
+            double step = Math.max(0.5, cfg.projectileSpeed);
+            Vec3d next = position.add(direction.multiply(step));
+            HitResult blockHit = world.raycast(new RaycastContext(position, next,
+                    RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, player));
+            Vec3d impact = blockHit.getType() == HitResult.Type.MISS ? next : blockHit.getPos();
+
+            Box swept = new Box(Math.min(position.x, next.x) - 0.7, Math.min(position.y, next.y) - 0.7,
+                    Math.min(position.z, next.z) - 0.7, Math.max(position.x, next.x) + 0.7,
+                    Math.max(position.y, next.y) + 0.7, Math.max(position.z, next.z) + 0.7);
+            for (LivingEntity target : world.getEntitiesByClass(LivingEntity.class, swept,
+                    e -> e.isAlive() && !e.getUuid().equals(owner))) {
+                Vec3d center = target.getPos().add(0, target.getHeight() * 0.5, 0);
+                Vec3d segment = next.subtract(position);
+                double t = Math.max(0, Math.min(1, center.subtract(position).dotProduct(segment)
+                        / Math.max(0.0001, segment.lengthSquared())));
+                if (center.squaredDistanceTo(position.add(segment.multiply(t))) <= 1.0) {
+                    impact = position.add(segment.multiply(t));
+                    break;
+                }
+            }
+
+            // Dense core, bright flame envelope, and a narrow smoke trail.
+            world.spawnParticles(ParticleTypes.FLAME, position.x, position.y, position.z,
+                    8, 0.16, 0.16, 0.16, 0.025);
+            world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, position.x, position.y, position.z,
+                    5, 0.10, 0.10, 0.10, 0.015);
+            world.spawnParticles(ParticleTypes.SMOKE, position.x, position.y, position.z,
+                    2, 0.07, 0.07, 0.07, 0.01);
+            world.spawnParticles(ParticleTypes.FLAME, position.x, position.y, position.z,
+                    1, 0.02, 0.02, 0.02, 0.0);
+
+            travelled += position.distanceTo(impact);
+            if (blockHit.getType() != HitResult.Type.MISS || !impact.equals(next)
+                    || travelled >= cfg.aimRange) {
+                explode(player, impact);
+                return true;
+            }
+            position = next;
+            return false;
+        }
+
+        void explode(ServerPlayerEntity player, Vec3d end) {
+            // Tight impact flash and expanding ground-level flame ring; no giant spherical particle cloud.
+            world.createExplosion(null, end.x, end.y, end.z, 0f, World.ExplosionSourceType.NONE);
+            world.spawnParticles(ParticleTypes.EXPLOSION_EMITTER, end.x, end.y, end.z, 1, 0, 0, 0, 0);
+            world.spawnParticles(ParticleTypes.FLAME, end.x, end.y, end.z, 65, 1.8, 0.7, 1.8, 0.08);
+            world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, end.x, end.y, end.z, 30, 1.1, 0.5, 1.1, 0.045);
+            world.spawnParticles(ParticleTypes.SMOKE, end.x, end.y, end.z, 24, 1.2, 0.5, 1.2, 0.025);
+            for (int ring = 0; ring < 2; ring++) {
+                double radius = 2.0 + ring * 2.0;
+                for (int i = 0; i < 24; i++) {
+                    double a = i * Math.PI * 2 / 24.0;
+                    double x = end.x + Math.cos(a) * radius;
+                    double z = end.z + Math.sin(a) * radius;
+                    world.spawnParticles(ParticleTypes.FLAME, x, end.y + 0.15, z, 2, 0.08, 0.08, 0.08, 0.015);
+                }
+            }
+            damageSphere(world, player, end, cfg.damageRadius, cfg.damage);
+            BlockPos b = BlockPos.ofFloored(end);
+            JOBS.add(new WipeJob(world, b.getX(), b.getY(), b.getZ(),
+                    (int) cfg.terrainWipeRadius, false, 0, () -> leaveLava(end, cfg)));
+        }
+
+        void leaveLava(Vec3d end, CursedKingConfig.FlameSettings settings) {
+            BlockPos center = BlockPos.ofFloored(end);
+            int count = Math.max(0, settings.lavaPatchCount);
+            for (int i = 0; i < count; i++) {
+                double angle = i * 2.399963229728653;
+                double radius = 1.0 + (i % 3) * Math.max(0.5, settings.lavaPatchRadius / 3.0);
+                int x = center.getX() + (int) Math.round(Math.cos(angle) * radius);
+                int z = center.getZ() + (int) Math.round(Math.sin(angle) * radius);
+                BlockPos ground = new BlockPos(x, center.getY(), z);
+                while (ground.getY() > world.getBottomY() + 1 && world.getBlockState(ground).isAir())
+                    ground = ground.down();
+                BlockPos lavaPos = ground.up();
+                if (world.getBlockState(ground).isSolidBlock(world, ground)
+                        && world.getBlockState(lavaPos).isAir()
+                        && !isDomainProtected(world, lavaPos)) {
+                    world.setBlockState(lavaPos, Blocks.LAVA.getDefaultState(), WipeJob.FLAGS);
+                }
+            }
+        }
     }
 
     static void domain(ServerPlayerEntity p, ServerWorld w) {
@@ -364,6 +481,8 @@ public final class Abilities {
     static void tickServer(MinecraftServer server) {
         tickContinuousCombos(server);
         tickDomains(server);
+        Iterator<FugaProjectile> fuga = FUGA_PROJECTILES.iterator();
+        while (fuga.hasNext()) if (fuga.next().tick(server)) fuga.remove();
         TravellingSlash.tick(server);
         Iterator<WipeJob> jobs = JOBS.iterator();
         while (jobs.hasNext()) {
