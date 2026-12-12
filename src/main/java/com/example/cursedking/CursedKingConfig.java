@@ -50,10 +50,14 @@ final class CursedKingConfig {
         public float cost = 250.0f;
         public int cooldownTicks = 60;
         public double aimRange = 150.0;
-        public double damageRadius = 30.0;
+        public double projectileSpeed = 3.2;
+        public int chargeTicks = 10;
+        public double damageRadius = 12.0;
         public float damage = 400.0f;
-        public double terrainWipeRadius = 30.0;
-        public double visualSpread = 12.0;
+        public double terrainWipeRadius = 12.0;
+        public double visualSpread = 3.0;
+        public int lavaPatchCount = 6;
+        public double lavaPatchRadius = 4.5;
     }
 
     static final class DomainSettings {
