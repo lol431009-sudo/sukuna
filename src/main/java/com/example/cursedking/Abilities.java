@@ -36,6 +36,7 @@ public final class Abilities {
     static final class Domain {
         final ServerWorld w; final UUID owner; final BlockPos origin;
         List<BlockPos> shell;
+        final Set<BlockPos> shellPositions = new HashSet<>();
         int ageTicks = 0;
         Domain(ServerWorld w, UUID owner, BlockPos origin) { this.w = w; this.owner = owner; this.origin = origin; }
     }
@@ -259,9 +260,16 @@ public final class Abilities {
         BlockPos o = p.getBlockPos();
         Domain d = new Domain(w, p.getUuid(), o);
         DOMAINS.add(d);
-        msg(p, "Domain Expansion: flattening " + CursedKingConfig.get().domain.flattenRadius + " blocks...");
-        // 1) flatten everything at/above your feet in a 200 radius cylinder, 2) then raise the dome
-        JOBS.add(new WipeJob(w, o.getX(), o.getY(), o.getZ(), CursedKingConfig.get().domain.flattenRadius, true, o.getY(), () -> { if (DOMAINS.contains(d)) buildShell(d); }));
+        msg(p, "Domain Expansion: Malevolent Shrine!");
+        // Build only the dome shell. Do not flatten or wipe the surrounding terrain.
+        buildShell(d);
+    }
+
+    static boolean isDomainProtected(ServerWorld world, BlockPos pos) {
+        for (Domain d : DOMAINS) {
+            if (d.w == world && d.shellPositions.contains(pos)) return true;
+        }
+        return false;
     }
 
     static void buildShell(Domain d) {
@@ -276,7 +284,9 @@ public final class Abilities {
             if (!d.w.getChunkManager().isChunkLoaded(m.getX() >> 4, m.getZ() >> 4)) continue;
             if (d.w.getBlockState(m).isAir()) {
                 d.w.setBlockState(m, black, WipeJob.FLAGS);
-                d.shell.add(m.toImmutable());
+                BlockPos placed = m.toImmutable();
+                d.shell.add(placed);
+                d.shellPositions.add(placed);
             }
         }
     }
@@ -348,6 +358,7 @@ public final class Abilities {
         for (BlockPos pos : d.shell)
             if (d.w.getBlockState(pos).isOf(Blocks.BLACK_CONCRETE))
                 d.w.setBlockState(pos, Blocks.AIR.getDefaultState(), WipeJob.FLAGS);
+        d.shellPositions.clear();
     }
 
     static void tickServer(MinecraftServer server) {
