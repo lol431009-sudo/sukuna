@@ -78,9 +78,11 @@ final class CursedKingConfig {
 
     static final class ComboSettings {
         public float activationCost = 0.0f;
-        public int cooldownTicks = 0;
+        public int cooldownTicks = 100;
         public float energyDrainPerTick = 18.0f;
         public int pulseIntervalTicks = 4;
+        public double patternSize = 28.0;
+        public double patternSpacing = 6.0;
     }
 
     static final class Settings {
@@ -118,6 +120,9 @@ final class CursedKingConfig {
             if (settings.flame == null) settings.flame = new FlameSettings();
             if (settings.domain == null) settings.domain = new DomainSettings();
             if (settings.combo == null) settings.combo = new ComboSettings();
+            // New R+G lattice settings: migrate older JSON files with missing values.
+            if (settings.combo.patternSize <= 0) settings.combo.patternSize = 28.0;
+            if (settings.combo.patternSpacing <= 0) settings.combo.patternSpacing = 6.0;
             save();
         } catch (IOException | RuntimeException e) {
             settings = new Settings();
