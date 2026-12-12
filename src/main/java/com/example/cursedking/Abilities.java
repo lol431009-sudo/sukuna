@@ -32,6 +32,8 @@ public final class Abilities {
     static final ArrayDeque<WipeJob> JOBS = new ArrayDeque<>();
     static final List<Domain> DOMAINS = new ArrayList<>();
     static final List<FugaProjectile> FUGA_PROJECTILES = new ArrayList<>();
+    static final Map<UUID, FugaCharge> FUGA_CHARGES = new HashMap<>();
+    static final int FUGA_CHARGE_TICKS = 100;
 
     static final class Domain {
         final ServerWorld w; final UUID owner; final BlockPos origin;
@@ -87,6 +89,8 @@ public final class Abilities {
         if (!isKing(p) || id < 0 || id > 7) return;
         ServerWorld w = (ServerWorld) p.getWorld();
         long now = w.getTime();
+        if (id == 8) { startFugaCharge(p, w); return; }
+        if (id == 9) { releaseFugaCharge(p, w); return; }
         long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[5]);
         CursedKingConfig.Settings cfg = CursedKingConfig.get();
 
@@ -226,6 +230,83 @@ public final class Abilities {
         w.spawnParticles(ParticleTypes.DAMAGE_INDICATOR, f.x, f.y, f.z, 18, 1.4, 1.0, 1.4, 0.1);
     }
 
+    static final class FugaCharge {
+        final ServerWorld world;
+        final long startedAt;
+        boolean fullSoundPlayed;
+        FugaCharge(ServerWorld world) { this.world = world; this.startedAt = world.getTime(); }
+    }
+
+    static void startFugaCharge(ServerPlayerEntity p, ServerWorld w) {
+        if (FUGA_CHARGES.containsKey(p.getUuid())) return;
+        CursedKingConfig.FlameSettings cfg = CursedKingConfig.get().flame;
+        long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[5]);
+        if (w.getTime() < ready[2]) { msg(p, "Fuga cooldown: " + ((ready[2] - w.getTime()) / 20 + 1) + "s"); return; }
+        if (ENERGY.getOrDefault(p.getUuid(), CursedKingConfig.get().energy.maximum) < cfg.cost) {
+            msg(p, "Not enough cursed energy for Fuga"); return;
+        }
+        FUGA_CHARGES.put(p.getUuid(), new FugaCharge(w));
+        msg(p, "FUGA — hold for 5 seconds...");
+    }
+
+    static void releaseFugaCharge(ServerPlayerEntity p, ServerWorld w) {
+        FugaCharge charge = FUGA_CHARGES.remove(p.getUuid());
+        if (charge == null) return;
+        long held = w.getTime() - charge.startedAt;
+        if (charge.world != w || held < FUGA_CHARGE_TICKS) {
+            msg(p, "Fuga cancelled — hold for the full 5 seconds.");
+            return;
+        }
+        CursedKingConfig.FlameSettings cfg = CursedKingConfig.get().flame;
+        long[] ready = READY.computeIfAbsent(p.getUuid(), k -> new long[5]);
+        float energy = ENERGY.getOrDefault(p.getUuid(), CursedKingConfig.get().energy.maximum);
+        if (w.getTime() < ready[2] || energy < cfg.cost) {
+            msg(p, "Fuga could not be released: cooldown or cursed energy.");
+            return;
+        }
+        ENERGY.put(p.getUuid(), energy - cfg.cost);
+        ready[2] = w.getTime() + cfg.cooldownTicks;
+        Vec3d dir = p.getRotationVec(1f).normalize();
+        Vec3d start = p.getEyePos().add(dir.multiply(1.1));
+        FUGA_PROJECTILES.add(new FugaProjectile(w, p.getUuid(), start, dir, cfg));
+        msg(p, "FUGA — RELEASE!");
+    }
+
+    static void tickFugaCharges(MinecraftServer server) {
+        Iterator<Map.Entry<UUID, FugaCharge>> it = FUGA_CHARGES.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, FugaCharge> entry = it.next();
+            ServerPlayerEntity player = server.getPlayerManager().getPlayer(entry.getKey());
+            FugaCharge charge = entry.getValue();
+            if (player == null || !player.isAlive() || player.getWorld() != charge.world) {
+                it.remove();
+                continue;
+            }
+            long held = charge.world.getTime() - charge.startedAt;
+            Vec3d hand = player.getEyePos().add(player.getRotationVec(1f).multiply(0.65))
+                    .add(0, -0.25, 0);
+            double progress = Math.min(1.0, held / (double) FUGA_CHARGE_TICKS);
+            double radius = 0.3 + progress * 0.9;
+            int count = 12 + (int) (progress * 24);
+            for (int i = 0; i < count; i++) {
+                double a = held * 0.18 + i * Math.PI * 2 / count;
+                double x = hand.x + Math.cos(a) * radius;
+                double y = hand.y + Math.sin(a) * radius;
+                double z = hand.z + Math.sin(a * 0.7) * radius;
+                charge.world.spawnParticles(ParticleTypes.FLAME, x, y, z, 1, 0.015, 0.015, 0.015, 0.002);
+                charge.world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, x, y, z, 1, 0.01, 0.01, 0.01, 0.001);
+            }
+            charge.world.spawnParticles(ParticleTypes.SMOKE, hand.x, hand.y, hand.z, 2, 0.06, 0.06, 0.06, 0.002);
+            if (held >= FUGA_CHARGE_TICKS && !charge.fullSoundPlayed) {
+                charge.fullSoundPlayed = true;
+                charge.world.playSound(null, player.getBlockPos(),
+                        net.minecraft.sound.SoundEvents.ITEM_FIRECHARGE_USE,
+                        net.minecraft.sound.SoundCategory.PLAYERS, 1.5f, 0.55f);
+                msg(player, "FUGA FULLY CHARGED — RELEASE!");
+            }
+        }
+    }
+
     static void flameArrow(ServerPlayerEntity p, ServerWorld w) {
         CursedKingConfig.FlameSettings cfg = CursedKingConfig.get().flame;
         Vec3d dir = p.getRotationVec(1f).normalize();
@@ -249,7 +330,8 @@ public final class Abilities {
                        CursedKingConfig.FlameSettings cfg) {
             this.world = world; this.owner = owner; this.position = position;
             this.direction = direction; this.cfg = cfg;
-            this.chargeTicks = Math.max(0, cfg.chargeTicks);
+            this.chargeTicks = 0;
+            this.launched = true;
         }
 
         boolean tick(MinecraftServer server) {
@@ -469,6 +551,7 @@ public final class Abilities {
 
     static void tickServer(MinecraftServer server) {
         tickDomains(server);
+        tickFugaCharges(server);
         Iterator<FugaProjectile> fuga = FUGA_PROJECTILES.iterator();
         while (fuga.hasNext()) if (fuga.next().tick(server)) fuga.remove();
         TravellingSlash.tick(server);
