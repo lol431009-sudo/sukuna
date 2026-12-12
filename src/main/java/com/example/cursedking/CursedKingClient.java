@@ -21,10 +21,13 @@ public class CursedKingClient implements ClientModInitializer {
                     new KeyBinding("key.cursedking." + names[i], InputUtil.Type.KEYSYM, codes[i], CATEGORY));
 
         final boolean[] comboWasDown = {false};
+        final boolean[] fugaWasDown = {false};
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.player == null) {
                 if (comboWasDown[0]) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(7));
+                if (fugaWasDown[0]) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(9));
                 comboWasDown[0] = false;
+                fugaWasDown[0] = false;
                 return;
             }
             boolean comboDown = keys[0].isPressed() && keys[1].isPressed();
@@ -44,7 +47,10 @@ public class CursedKingClient implements ClientModInitializer {
                 while (keys[0].wasPressed()) { }
                 while (keys[1].wasPressed()) { }
             }
-            while (keys[2].wasPressed()) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(2));
+            boolean fugaDown = keys[2].isPressed();
+            if (fugaDown && !fugaWasDown[0]) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(8));
+            else if (!fugaDown && fugaWasDown[0]) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(9));
+            fugaWasDown[0] = fugaDown;
             while (keys[3].wasPressed()) ClientPlayNetworking.send(new CursedKingMod.AbilityPayload(3));
         });
     }
