@@ -46,7 +46,9 @@ public final class WipeJob {
                     for (int y = lo; y <= hi; y++) {
                         m.set(x, y, z);
                         BlockState s = world.getBlockState(m);
-                        if (!s.isAir() && s.getHardness(world, m) >= 0) world.setBlockState(m, air, FLAGS);
+                        if (!Abilities.isDomainProtected(world, m)
+                                && !s.isAir() && s.getHardness(world, m) >= 0)
+                            world.setBlockState(m, air, FLAGS);
                     }
                     budget -= Math.max(1, hi - lo + 1);
                 } else budget--;
